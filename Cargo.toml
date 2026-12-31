@@ -1,0 +1,48 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/config",
+    "crates/storage",
+    "crates/blocker",
+    "crates/engine",
+    "crates/app",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+license = "MPL-2.0"
+
+[workspace.dependencies]
+anyhow = "=1.0.105"
+euclid = "0.22"
+rusqlite = { version = "=0.38.0", features = ["bundled"] }
+rustls = { version = "0.23", features = ["aws_lc_rs", "logging"] }
+serde = { version = "=1.0.230", features = ["derive"] }
+serde_json = "=1.0.157"
+servo = "=0.6.0"
+thiserror = "=2.0.27"
+tracing = "=0.1.44"
+tracing-subscriber = { version = "=0.3.24", features = ["env-filter"] }
+url = "=2.5.9"
+winit = "=0.30.13"
+
+# Internal workspace crates
+rustyer-blocker = { path = "crates/blocker" }
+rustyer-config = { path = "crates/config" }
+rustyer-engine = { path = "crates/engine" }
+rustyer-storage = { path = "crates/storage" }
+
+# On Windows, default codegen-units can push Servo rlibs past the 4 GB COFF limit.
+[profile.dev]
+codegen-units = 16
+
+[profile.release]
+codegen-units = 16
+lto = "thin"
+
+# Workaround for servo-paint-api 0.6.0 on Windows WGL: make the surfman context
+# current before glow::Context::from_loader_function queries GL_VERSION.
+[patch.crates-io]
+servo-paint-api = { path = "vendor/servo-paint-api" }

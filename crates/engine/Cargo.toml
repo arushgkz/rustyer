@@ -1,0 +1,17 @@
+[package]
+name = "rustyer-engine"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+euclid.workspace = true
+rustls.workspace = true
+rustyer-blocker.workspace = true
+rustyer-config.workspace = true
+servo.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+url.workspace = true
+winit.workspace = true
