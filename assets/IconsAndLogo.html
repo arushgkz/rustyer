@@ -1,0 +1,404 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Rustyer — Icons &amp; Logo Spec</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config" src="../tailwind.config.js"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Source+Code+Pro:wght@400;500&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined {
+      display: inline-block; width: 1em; height: 1em; line-height: 1 !important;
+      box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle;
+      font-variation-settings: 'FILL' 0, 'wght' 250, 'GRAD' 0, 'opsz' 20;
+    }
+  </style>
+</head>
+<body class="bg-background text-on-background font-body antialiased p-section">
+  <div class="max-w-6xl mx-auto flex flex-col gap-section">
+
+    <!-- Header -->
+    <header class="flex items-end justify-between gap-gutter-xl border-b border-border pb-gutter-xl">
+      <div class="flex flex-col gap-gutter-xs">
+        <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-rust-orange">RUSTYER DESIGN SYSTEM · ASSET SPEC</span>
+        <h1 data-design-text-token="headline-lg" class="font-headline text-headline-lg text-on-background">Logo &amp; Thin-Outline Icon Pack</h1>
+        <p data-design-text-token="body-md" class="font-body text-body-md text-on-surface-muted">
+          Complete brand mark lockups and all 48 outline icons used across the Rustyer desktop browser screens.
+        </p>
+      </div>
+      <div class="flex items-center gap-gutter-sm shrink-0">
+        <div class="px-gutter-md py-gutter-xs rounded bg-surface border border-border">
+          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-muted">wght: 250 · FILL: 0 · opsz: 20</span>
+        </div>
+        <div class="px-gutter-md py-gutter-xs rounded bg-surface border border-border">
+          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-muted">radius: 8px</span>
+        </div>
+      </div>
+    </header>
+
+    <!-- Section 1: Logo & Brand Mark -->
+    <section class="flex flex-col gap-gutter-lg">
+      <div class="flex items-baseline justify-between">
+        <h2 data-design-text-token="headline-md" class="font-headline text-headline-md text-on-background">1. Rustyer Logo &amp; App Icon</h2>
+        <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-subtle">Geometric Hex Prism · 1.5px stroke</span>
+      </div>
+
+      <div class="grid grid-cols-3 gap-gutter-lg items-stretch">
+        <!-- Primary Horizontal Wordmark -->
+        <div class="rounded bg-surface border border-border p-gutter-xl flex flex-col justify-between gap-gutter-xl">
+          <div class="flex items-center justify-between">
+            <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-muted">Primary Wordmark</span>
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-subtle">Dark Surface</span>
+          </div>
+          <div class="flex items-center justify-center py-gutter-lg">
+            <div class="flex items-center gap-gutter-md">
+              <div class="w-11 h-11 rounded bg-background border border-border flex items-center justify-center text-rust-orange">
+                <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-label="Rustyer logo mark">
+                  <path d="M12 2.5L20 7v10l-8 4.5L4 17V7l8-4.5z"/>
+                  <path d="M12 12l8-4.5"/>
+                  <path d="M12 12v9.5"/>
+                  <path d="M12 12L4 7.5"/>
+                </svg>
+              </div>
+              <span data-design-text-token="headline-lg" class="font-headline text-headline-lg text-on-surface tracking-tight">Rustyer</span>
+            </div>
+          </div>
+          <div class="flex items-center justify-between border-t border-border-subtle pt-gutter-md">
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-subtle">Inter SemiBold · #F2EDE8</span>
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-rust-orange">#D9622B</span>
+          </div>
+        </div>
+
+        <!-- App Icon Sizes -->
+        <div class="rounded bg-surface border border-border p-gutter-xl flex flex-col justify-between gap-gutter-xl">
+          <div class="flex items-center justify-between">
+            <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-muted">App &amp; Favicon Scale</span>
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-subtle">64 / 40 / 24 / 16px</span>
+          </div>
+          <div class="flex items-end justify-center gap-gutter-lg py-gutter-md">
+            <div class="flex flex-col items-center gap-gutter-xs">
+              <div class="w-16 h-16 rounded-lg bg-background border border-border flex items-center justify-center text-rust-orange">
+                <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M12 2.5L20 7v10l-8 4.5L4 17V7l8-4.5z"/>
+                  <path d="M12 12l8-4.5"/>
+                  <path d="M12 12v9.5"/>
+                  <path d="M12 12L4 7.5"/>
+                </svg>
+              </div>
+              <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-subtle">64px</span>
+            </div>
+            <div class="flex flex-col items-center gap-gutter-xs">
+              <div class="w-10 h-10 rounded bg-background border border-border flex items-center justify-center text-rust-orange">
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M12 2.5L20 7v10l-8 4.5L4 17V7l8-4.5z"/>
+                  <path d="M12 12l8-4.5"/>
+                  <path d="M12 12v9.5"/>
+                  <path d="M12 12L4 7.5"/>
+                </svg>
+              </div>
+              <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-subtle">40px</span>
+            </div>
+            <div class="flex flex-col items-center gap-gutter-xs">
+              <div class="w-6 h-6 rounded-sm bg-background border border-border flex items-center justify-center text-rust-orange">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M12 2.5L20 7v10l-8 4.5L4 17V7l8-4.5z"/>
+                  <path d="M12 12l8-4.5"/>
+                  <path d="M12 12v9.5"/>
+                  <path d="M12 12L4 7.5"/>
+                </svg>
+              </div>
+              <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-subtle">24px</span>
+            </div>
+            <div class="flex flex-col items-center gap-gutter-xs">
+              <div class="w-4 h-4 rounded-sm bg-background border border-border flex items-center justify-center text-rust-orange">
+                <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M12 2.5L20 7v10l-8 4.5L4 17V7l8-4.5z"/>
+                  <path d="M12 12l8-4.5"/>
+                  <path d="M12 12v9.5"/>
+                  <path d="M12 12L4 7.5"/>
+                </svg>
+              </div>
+              <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-subtle">16px</span>
+            </div>
+          </div>
+          <div class="flex items-center justify-between border-t border-border-subtle pt-gutter-md">
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-subtle">viewBox 0 0 24 24</span>
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-subtle">deployed_code</span>
+          </div>
+        </div>
+
+        <!-- Monochrome & Accent Variants -->
+        <div class="rounded bg-surface border border-border p-gutter-xl flex flex-col justify-between gap-gutter-xl">
+          <div class="flex items-center justify-between">
+            <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-muted">Color Treatments</span>
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-subtle">3 variants</span>
+          </div>
+          <div class="grid grid-cols-3 gap-gutter-md py-gutter-md">
+            <div class="rounded bg-background border border-border-subtle p-gutter-md flex flex-col items-center gap-gutter-sm">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#D9622B" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 2.5L20 7v10l-8 4.5L4 17V7l8-4.5z"/>
+                <path d="M12 12l8-4.5"/><path d="M12 12v9.5"/><path d="M12 12L4 7.5"/>
+              </svg>
+              <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-subtle">Accent</span>
+            </div>
+            <div class="rounded bg-background border border-border-subtle p-gutter-md flex flex-col items-center gap-gutter-sm">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#F2EDE8" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 2.5L20 7v10l-8 4.5L4 17V7l8-4.5z"/>
+                <path d="M12 12l8-4.5"/><path d="M12 12v9.5"/><path d="M12 12L4 7.5"/>
+              </svg>
+              <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-subtle">Light</span>
+            </div>
+            <div class="rounded bg-rust-orange p-gutter-md flex flex-col items-center gap-gutter-sm">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#141211" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 2.5L20 7v10l-8 4.5L4 17V7l8-4.5z"/>
+                <path d="M12 12l8-4.5"/><path d="M12 12v9.5"/><path d="M12 12L4 7.5"/>
+              </svg>
+              <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-rust-orange">Inverted</span>
+            </div>
+          </div>
+          <div class="flex items-center justify-between border-t border-border-subtle pt-gutter-md">
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-subtle">No drop shadow</span>
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-subtle">1px border</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Section 2: Browser Chrome & Navigation -->
+    <section class="flex flex-col gap-gutter-md">
+      <div class="flex items-baseline justify-between">
+        <h2 data-design-text-token="headline-md" class="font-headline text-headline-md text-on-background">2. Browser Chrome &amp; Navigation (14)</h2>
+        <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-subtle">Tab Strip · Address Bar · Toolbar</span>
+      </div>
+      <div class="grid grid-cols-7 gap-gutter-md">
+        <div class="rounded bg-surface border border-border p-gutter-md flex flex-col items-center gap-gutter-sm">
+          <span class="material-symbols-outlined text-[22px] text-on-surface">arrow_back</span>
+          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-muted truncate w-full text-center">arrow_back</span>
+        </div>
+        <div class="rounded bg-surface border border-border p-gutter-md flex flex-col items-center gap-gutter-sm">
+          <span class="material-symbols-outlined text-[22px] text-on-surface">arrow_forward</span>
+          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-muted truncate w-full text-center">arrow_forward</span>
+        </div>
+        <div class="rounded bg-surface border border-border p-gutter-md flex flex-col items-center gap-gutter-sm">
+          <span class="material-symbols-outlined text-[22px] text-on-surface">refresh</span>
+          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-muted truncate w-full text-center">refresh</span>
+        </div>
+        <div class="rounded bg-surface border border-border p-gutter-md flex flex-col items-center gap-gutter-sm">
+          <span class="material-symbols-outlined text-[22px] text-on-surface">add</span>
+          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-muted truncate w-full text-center">add</span>
+        </div>
+        <div class="rounded bg-surface border border-border p-gutter-md flex flex-col items-center gap-gutter-sm">
+          <span class="material-symbols-outlined text-[22px] text-on-surface">close</span>
+          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-muted truncate w-full text-center">close</span>
+        </div>
+        <div class="rounded bg-surface border border-border p-gutter-md flex flex-col items-center gap-gutter-sm">
+          <span class="material-symbols-outlined text-[22px] text-on-surface">keyboard_arrow_down</span>
+          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-muted truncate w-full text-center">keyboard_arrow_down</span>
+        </div>
+        <div class="rounded bg-surface border border-border p-gutter-md flex flex-col items-center gap-gutter-sm">
+          <span class="material-symbols-outlined text-[22px] text-on-surface">more_vert</span>
+          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-muted truncate w-full text-center">more_vert</span>
+        </div>
+        <div class="rounded bg-surface border border-border p-gutter-md flex flex-col items-center gap-gutter-sm">
+          <span class="material-symbols-outlined text-[22px] text-on-surface">more_horiz</span>
+          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-muted truncate w-full text-center">more_horiz</span>
+        </div>
+        <div class="rounded bg-surface border border-border p-gutter-md flex flex-col items-center gap-gutter-sm">
+          <span class="material-symbols-outlined text-[22px] text-on-surface">tab</span>
+          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-muted truncate w-full text-center">tab</span>
+        </div>
+        <div class="rounded bg-surface border border-border p-gutter-md flex flex-col items-center gap-gutter-sm">
+          <span class="material-symbols-outlined text-[22px] text-on-surface">language</span>
+          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-muted truncate w-full text-center">language</span>
+        </div>
+        <div class="rounded bg-surface border border-border p-gutter-md flex flex-col items-center gap-gutter-sm">
+          <span class="material-symbols-outlined text-[22px] text-success">lock</span>
+          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-muted truncate w-full text-center">lock</span>
+        </div>
+        <div class="rounded bg-surface border border-border p-gutter-md flex flex-col items-center gap-gutter-sm">
+          <span class="material-symbols-outlined text-[22px] text-rust-orange">tune</span>
+          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-muted truncate w-full text-center">tune</span>
+        </div>
+        <div class="rounded bg-surface border border-border p-gutter-md flex flex-col items-center gap-gutter-sm">
+          <span class="material-symbols-outlined text-[22px] text-on-surface">search</span>
+          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-muted truncate w-full text-center">search</span>
+        </div>
+        <div class="rounded bg-surface border border-border p-gutter-md flex flex-col items-center gap-gutter-sm">
+          <span class="material-symbols-outlined text-[22px] text-rust-orange">star</span>
+          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-muted truncate w-full text-center">star</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- Section 3: Browser Features & Internal Pages -->
+    <section class="flex flex-col gap-gutter-md">
+      <div class="flex items-baseline justify-between">
+        <h2 data-design-text-token="headline-md" class="font-headline text-headline-md text-on-background">3. Browser Features &amp; Toolbar Actions (8)</h2>
+        <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-subtle">Primary Destinations &amp; Shields</span>
+      </div>
+      <div class="grid grid-cols-8 gap-gutter-md">
+        <div class="rounded bg-surface border border-border p-gutter-md flex flex-col items-center gap-gutter-sm">
+          <span class="material-symbols-outlined text-[22px] text-on-surface">article</span>
+          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-muted truncate w-full text-center">article</span>
+        </div>
+        <div class="rounded bg-surface border border-border p-gutter-md flex flex-col items-center gap-gutter-sm">
+          <span class="material-symbols-outlined text-[22px] text-rust-orange">shield</span>
+          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-muted truncate w-full text-center">shield</span>
+        </div>
+        <div class="rounded bg-surface border border-border p-gutter-md flex flex-col items-center gap-gutter-sm">
+          <span class="material-symbols-outlined text-[22px] text-on-surface">extension</span>
+          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-muted truncate w-full text-center">extension</span>
+        </div>
+        <div class="rounded bg-surface border border-border p-gutter-md flex flex-col items-center gap-gutter-sm">
+          <span class="material-symbols-outlined text-[22px] text-on-surface">download</span>
+          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-muted truncate w-full text-center">download</span>
+        </div>
+        <div class="rounded bg-surface border border-border p-gutter-md flex flex-col items-center gap-gutter-sm">
+          <span class="material-symbols-outlined text-[22px] text-on-surface">downloading</span>
+          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-muted truncate w-full text-center">downloading</span>
+        </div>
+        <div class="rounded bg-surface border border-border p-gutter-md flex flex-col items-center gap-gutter-sm">
+          <span class="material-symbols-outlined text-[22px] text-on-surface">history</span>
+          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-muted truncate w-full text-center">history</span>
+        </div>
+        <div class="rounded bg-surface border border-border p-gutter-md flex flex-col items-center gap-gutter-sm">
+          <span class="material-symbols-outlined text-[22px] text-on-surface">bookmark</span>
+          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-muted truncate w-full text-center">bookmark</span>
+        </div>
+        <div class="rounded bg-surface border border-border p-gutter-md flex flex-col items-center gap-gutter-sm">
+          <span class="material-symbols-outlined text-[22px] text-on-surface">settings</span>
+          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-muted truncate w-full text-center">settings</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- Section 4: Files, Folders & History -->
+    <section class="flex flex-col gap-gutter-md">
+      <div class="flex items-baseline justify-between">
+        <h2 data-design-text-token="headline-md" class="font-headline text-headline-md text-on-background">4. Files, Folders &amp; History (10)</h2>
+        <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-subtle">Bookmarks · Downloads · History</span>
+      </div>
+      <div class="grid grid-cols-5 gap-gutter-md">
+        <div class="rounded bg-surface border border-border p-gutter-md flex items-center gap-gutter-md">
+          <span class="material-symbols-outlined text-[22px] text-rust-orange shrink-0">folder</span>
+          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-muted truncate">folder</span>
+        </div>
+        <div class="rounded bg-surface border border-border p-gutter-md flex items-center gap-gutter-md">
+          <span class="material-symbols-outlined text-[22px] text-on-surface shrink-0">folder_open</span>
+          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-muted truncate">folder_open</span>
+        </div>
+        <div class="rounded bg-surface border border-border p-gutter-md flex items-center gap-gutter-md">
+          <span class="material-symbols-outlined text-[22px] text-on-surface shrink-0">create_new_folder</span>
+          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-muted truncate">create_new_folder</span>
+        </div>
+        <div class="rounded bg-surface border border-border p-gutter-md flex items-center gap-gutter-md">
+          <span class="material-symbols-outlined text-[22px] text-on-surface shrink-0">auto_stories</span>
+          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-muted truncate">auto_stories</span>
+        </div>
+        <div class="rounded bg-surface border border-border p-gutter-md flex items-center gap-gutter-md">
+          <span class="material-symbols-outlined text-[22px] text-on-surface shrink-0">folder_zip</span>
+          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-muted truncate">folder_zip</span>
+        </div>
+        <div class="rounded bg-surface border border-border p-gutter-md flex items-center gap-gutter-md">
+          <span class="material-symbols-outlined text-[22px] text-on-surface shrink-0">description</span>
+          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-muted truncate">description</span>
+        </div>
+        <div class="rounded bg-surface border border-border p-gutter-md flex items-center gap-gutter-md">
+          <span class="material-symbols-outlined text-[22px] text-on-surface shrink-0">data_object</span>
+          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-muted truncate">data_object</span>
+        </div>
+        <div class="rounded bg-surface border border-border p-gutter-md flex items-center gap-gutter-md">
+          <span class="material-symbols-outlined text-[22px] text-on-surface shrink-0">delete_sweep</span>
+          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-muted truncate">delete_sweep</span>
+        </div>
+        <div class="rounded bg-surface border border-border p-gutter-md flex items-center gap-gutter-md">
+          <span class="material-symbols-outlined text-[22px] text-on-surface shrink-0">restore_page</span>
+          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-muted truncate">restore_page</span>
+        </div>
+        <div class="rounded bg-surface border border-border p-gutter-md flex items-center gap-gutter-md">
+          <span class="material-symbols-outlined text-[22px] text-on-surface shrink-0">devices</span>
+          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-muted truncate">devices</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- Section 5: Settings, Engine & Shortcuts -->
+    <section class="flex flex-col gap-gutter-md">
+      <div class="flex items-baseline justify-between">
+        <h2 data-design-text-token="headline-md" class="font-headline text-headline-md text-on-background">5. Settings, Engine &amp; Pinned Shortcuts (16)</h2>
+        <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-subtle">Preferences · Architecture · Sites</span>
+      </div>
+      <div class="grid grid-cols-8 gap-gutter-md">
+        <div class="rounded bg-surface border border-border p-gutter-md flex flex-col items-center gap-gutter-sm">
+          <span class="material-symbols-outlined text-[22px] text-rust-orange">deployed_code</span>
+          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-muted truncate w-full text-center">deployed_code</span>
+        </div>
+        <div class="rounded bg-surface border border-border p-gutter-md flex flex-col items-center gap-gutter-sm">
+          <span class="material-symbols-outlined text-[22px] text-rust-orange">palette</span>
+          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-muted truncate w-full text-center">palette</span>
+        </div>
+        <div class="rounded bg-surface border border-border p-gutter-md flex flex-col items-center gap-gutter-sm">
+          <span class="material-symbols-outlined text-[22px] text-on-surface">speed</span>
+          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-muted truncate w-full text-center">speed</span>
+        </div>
+        <div class="rounded bg-surface border border-border p-gutter-md flex flex-col items-center gap-gutter-sm">
+          <span class="material-symbols-outlined text-[22px] text-on-surface">sync</span>
+          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-muted truncate w-full text-center">sync</span>
+        </div>
+        <div class="rounded bg-surface border border-border p-gutter-md flex flex-col items-center gap-gutter-sm">
+          <span class="material-symbols-outlined text-[22px] text-on-surface">grid_view</span>
+          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-muted truncate w-full text-center">grid_view</span>
+        </div>
+        <div class="rounded bg-surface border border-border p-gutter-md flex flex-col items-center gap-gutter-sm">
+          <span class="material-symbols-outlined text-[22px] text-on-surface">layers</span>
+          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-muted truncate w-full text-center">layers</span>
+        </div>
+        <div class="rounded bg-surface border border-border p-gutter-md flex flex-col items-center gap-gutter-sm">
+          <span class="material-symbols-outlined text-[22px] text-on-surface">memory</span>
+          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-muted truncate w-full text-center">memory</span>
+        </div>
+        <div class="rounded bg-surface border border-border p-gutter-md flex flex-col items-center gap-gutter-sm">
+          <span class="material-symbols-outlined text-[22px] text-rust-orange">code</span>
+          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-muted truncate w-full text-center">code</span>
+        </div>
+        <div class="rounded bg-surface border border-border p-gutter-md flex flex-col items-center gap-gutter-sm">
+          <span class="material-symbols-outlined text-[22px] text-on-surface">design_services</span>
+          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-muted truncate w-full text-center">design_services</span>
+        </div>
+        <div class="rounded bg-surface border border-border p-gutter-md flex flex-col items-center gap-gutter-sm">
+          <span class="material-symbols-outlined text-[22px] text-rust-orange">terminal</span>
+          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-muted truncate w-full text-center">terminal</span>
+        </div>
+        <div class="rounded bg-surface border border-border p-gutter-md flex flex-col items-center gap-gutter-sm">
+          <span class="material-symbols-outlined text-[22px] text-on-surface">menu_book</span>
+          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-muted truncate w-full text-center">menu_book</span>
+        </div>
+        <div class="rounded bg-surface border border-border p-gutter-md flex flex-col items-center gap-gutter-sm">
+          <span class="material-symbols-outlined text-[22px] text-on-surface">view_kanban</span>
+          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-muted truncate w-full text-center">view_kanban</span>
+        </div>
+        <div class="rounded bg-surface border border-border p-gutter-md flex flex-col items-center gap-gutter-sm">
+          <span class="material-symbols-outlined text-[22px] text-rust-orange">inventory_2</span>
+          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-muted truncate w-full text-center">inventory_2</span>
+        </div>
+        <div class="rounded bg-surface border border-border p-gutter-md flex flex-col items-center gap-gutter-sm">
+          <span class="material-symbols-outlined text-[22px] text-on-surface">forum</span>
+          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-muted truncate w-full text-center">forum</span>
+        </div>
+        <div class="rounded bg-surface border border-border p-gutter-md flex flex-col items-center gap-gutter-sm">
+          <span class="material-symbols-outlined text-[22px] text-on-surface">cloud_upload</span>
+          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-muted truncate w-full text-center">cloud_upload</span>
+        </div>
+        <div class="rounded bg-surface border border-border p-gutter-md flex flex-col items-center gap-gutter-sm">
+          <span class="material-symbols-outlined text-[22px] text-on-surface">mail</span>
+          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-muted truncate w-full text-center">mail</span>
+        </div>
+      </div>
+    </section>
+
+  </div>
+</body>
+</html>

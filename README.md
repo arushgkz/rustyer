@@ -194,6 +194,34 @@ flowchart LR
 - **Friendly local error pages**: Added `friendly_error_page_url()` generating HTML-escaped, self-contained `data:text/html` error pages for blocked/unsupported navigations.
 - **Verified**: `cargo fmt --all --check` (0 diffs), `cargo clippy --workspace --all-targets -- -D warnings` (0 warnings), and **24/24** unit tests passing (`rustyer-blocker`: 6, `rustyer-config`: 10, `rustyer-storage`: 8).
 
+#### Session Update — Stitch 1:1 UI, Fonts, Vector Icons, Opening Hub & Fixes (2027-01-01)
+
+**New features implemented:**
+- **Stitch 1:1 Design System (`projects/3631060154545319331`)**: Applied exact warm-obsidian palette (`#141211` background, `#1F1C1A` surface, `#292523` elevated, `#33302F` 1px borders, `#D9622B` Rust Orange accent, `#F2EDE8` ink), `8 px` rounded corners, `38 px` tab strip, `44 px` toolbar, and `34 px` bookmarks bar.
+- **Exact fonts embedded offline**: Downloaded and embedded `assets/fonts/Inter.ttf` (Proportional UI) and `assets/fonts/SourceCodePro.ttf` (Monospace/URLs) into `rustyer.exe` via `include_bytes!`.
+- **Native thin-outline vector icons (`crates/app/src/icons.rs`)**: Added `egui::Painter` vector icon library matching `Material Symbols Outlined` and the exact isometric 3D cube `Rustyer` logo mark from `assets/IconsAndLogo.html` (tab strip, navigation toolbar, bookmarks bar, left sidebar, and New Tab Hub).
+- **Opening Hub / New Tab (`about:home`)**: Instant native `egui` start page with customizable wallpaper presets (`Warm Obsidian`, `Midnight Grid`, `Crimson Void`, `Cyber Horizon`, `Pure Obsidian`, `Deep Emerald`), neon/brand accent presets + live RGB sliders, toggleable left sidebar, centered search pill, **4×2 Shortcuts Grid**, and Privacy Shield HUD.
+- **Search engine presets + First-Run Setup modal**: Added **Google** and **Bing** alongside DuckDuckGo, Brave Search, Startpage, Ecosia, and Wikipedia (each with a specialty description), plus a centered first-run setup modal persisted via `Settings::first_run_complete`.
+- **Address-bar autofill dropdown**: Suggests up to 7 matches from Bookmarks, History, and 21 popular websites while typing.
+- **Release build verified**: Built optimized `target\release\rustyer.exe` (~120 MB, ThinLTO) for faster Servo/SpiderMonkey page loads.
+
+**Bugs fixed:**
+| # | Issue | Root Cause | Fix |
+|---|---|---|---|
+| 1 | UI chrome rendered as `□□□□□□` block text | `egui = "=0.38.1"` was missing the `default_fonts` feature in `Cargo.toml`. | Enabled `features = ["default_fonts"]` on `egui` and fetched `epaint_default_fonts v0.38.1`. |
+| 2 | Background console/PowerShell popped up when opening `rustyer.exe` | `windows_subsystem = "windows"` was gated behind `not(debug_assertions)`. | Changed to `#![cfg_attr(target_os = "windows", windows_subsystem = "windows")]` in `crates/app/src/main.rs`. |
+| 3 | Default homepage opened `example.com` | `Settings::default()` pointed to `https://example.com`. | Changed default homepage to `about:home` (Opening Hub). |
+| 4 | New tabs & startup reopened YouTube | `RunningState::homepage` was initialized to `initial_url` (the restored session tab) and `restore_session` defaulted to `true`. | Initialized `homepage` from `settings.homepage` (`about:home`) and defaulted `restore_session` to `false`. |
+| 5 | Dropped characters while typing (`youtube` → `tube`) | Opening Hub search bar shared `state.address_text` with tab URL sync. | Gave the Opening Hub its own `hub_search_text` buffer in `ChromeState`. |
+| 6 | Toolbar buttons showed missing glyph boxes & sidebar labels wrapped | Unsupported Unicode glyphs (`◀`, `▶`, `✕`, `↻`, `☰`, `★`, `☆`) and narrow `46 px` text sidebar. | Replaced all icons with crisp native thin-outline vector painters in `crates/app/src/icons.rs`. |
+| 7 | Mouse buttons & trackpad scrolling did not work on web pages | `MouseInput` / `MouseWheel` returned early on `egui_resp.consumed`, which `CentralPanel` sets to `true` in `egui 0.38`. | Removed the `egui_resp.consumed` gate for web viewport events; now gated strictly on `!state.chrome.pointer_over_chrome` and `viewport_local_pos`. |
+| 8 | Google Search left edge clipped under sticky `G` logo column | Servo 0.6.0 CSS overlap on `google.*/search*` (other search engines unaffected). | Added domain-scoped `GOOGLE_SEARCH_FIX_SCRIPT` via Servo's `UserContentManager` in `crates/engine/src/lib.rs`. |
+
+**Known open items:**
+- Right-click context menus inside web pages require wiring `WebViewDelegate::show_embedder_control(EmbedderControl::ContextMenu(...))` (tab/drawer right-click menus already work).
+- Google Search may show reCAPTCHA in Servo (cannot be bypassed); Bing, DuckDuckGo, Brave Search, and Startpage work without CAPTCHAs.
+- Rebuild `--release` after verifying the latest debug build fixes so `target\release\rustyer.exe` includes the Stitch icons, mouse fix, and Google Search fix.
+
 ---
 
 ### Future Stages (Planned)

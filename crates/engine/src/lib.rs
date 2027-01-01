@@ -15,8 +15,9 @@ use servo::{
     Code, CreateNewWebViewRequest, EventLoopWaker, InputEvent, Key, KeyState, KeyboardEvent,
     LoadStatus, Location, Modifiers, MouseButton, MouseButtonAction, MouseButtonEvent,
     MouseMoveEvent, NamedKey, OffscreenRenderingContext, PermissionRequest, RenderingContext,
-    Servo, ServoBuilder, WebResourceLoad, WebResourceResponse, WebView, WebViewBuilder,
-    WebViewDelegate, WheelDelta, WheelEvent, WheelMode, WindowRenderingContext,
+    Servo, ServoBuilder, UserContentManager, UserScript, WebResourceLoad, WebResourceResponse,
+    WebView, WebViewBuilder, WebViewDelegate, WheelDelta, WheelEvent, WheelMode,
+    WindowRenderingContext,
 };
 use thiserror::Error;
 use tracing::info;
@@ -114,12 +115,39 @@ impl TabStore {
     }
 }
 
+/// Site-scoped layout fix for Google Search on Servo 0.6.0.
+///
+/// Google Search's sticky left logo column can overlap the main results column
+/// in Servo 0.6.0. Guarded strictly to `google.*/search*` so no other site is affected.
+const GOOGLE_SEARCH_FIX_SCRIPT: &str = r#"(function () {
+  if (!/(^|\.)google\.[a-z.]+$/i.test(location.hostname) || !location.pathname.startsWith('/search')) {
+    return;
+  }
+  function apply() {
+    if (document.getElementById('rustyer-google-fix')) return;
+    var style = document.createElement('style');
+    style.id = 'rustyer-google-fix';
+    style.textContent = [
+      'body { padding-left: 96px !important; box-sizing: border-box !important; }',
+      '#searchform, #top_nav, #hdtb, #appbar, #rcnt, #center_col, #botstuff, #foot {',
+      '  margin-left: 0 !important;',
+      '  padding-left: 8px !important;',
+      '}',
+      'header#gb, div[role="banner"] { left: 0 !important; }'
+    ].join('\n');
+    (document.head || document.documentElement).appendChild(style);
+  }
+  if (document.head || document.documentElement) apply();
+  document.addEventListener('DOMContentLoaded', apply);
+})();"#;
+
 struct Delegate<H: EngineHost> {
     host: Rc<H>,
     offscreen_context: Rc<OffscreenRenderingContext>,
     tabs: Rc<TabStore>,
     blocker: Rc<RefCell<RequestBlocker>>,
     permissions: Rc<RefCell<PermissionState>>,
+    user_content_manager: Rc<UserContentManager>,
     private_mode: bool,
     scale_factor: f32,
 }
@@ -161,12 +189,14 @@ impl<H: EngineHost + 'static> WebViewDelegate for Delegate<H> {
             tabs: self.tabs.clone(),
             blocker: self.blocker.clone(),
             permissions: self.permissions.clone(),
+            user_content_manager: self.user_content_manager.clone(),
             private_mode: self.private_mode,
             scale_factor: self.scale_factor,
         });
         let webview = request
             .builder(self.offscreen_context.clone())
             .hidpi_scale_factor(Scale::new(self.scale_factor))
+            .user_content_manager(self.user_content_manager.clone())
             .delegate(delegate)
             .build();
         let new_idx = {
@@ -244,6 +274,7 @@ pub struct Engine {
     tabs: Rc<TabStore>,
     blocker: Rc<RefCell<RequestBlocker>>,
     permissions: Rc<RefCell<PermissionState>>,
+    user_content_manager: Rc<UserContentManager>,
     delegate_factory: Rc<dyn Fn() -> Rc<dyn WebViewDelegate>>,
     scale_factor: f32,
 }
@@ -288,6 +319,11 @@ impl Engine {
             adblock_enabled,
         )));
         let permissions = Rc::new(RefCell::new(PermissionState::default()));
+        let user_content_manager = Rc::new(UserContentManager::new(&servo));
+        user_content_manager.add_script(Rc::new(UserScript::new(
+            GOOGLE_SEARCH_FIX_SCRIPT.to_owned(),
+            None,
+        )));
         let scale_factor = window.scale_factor() as f32;
 
         let make_delegate: Rc<dyn Fn() -> Rc<dyn WebViewDelegate>> = {
@@ -296,6 +332,7 @@ impl Engine {
             let tabs = tabs.clone();
             let blocker = blocker.clone();
             let permissions = permissions.clone();
+            let user_content_manager = user_content_manager.clone();
             Rc::new(move || {
                 Rc::new(Delegate {
                     host: host.clone(),
@@ -303,6 +340,7 @@ impl Engine {
                     tabs: tabs.clone(),
                     blocker: blocker.clone(),
                     permissions: permissions.clone(),
+                    user_content_manager: user_content_manager.clone(),
                     private_mode,
                     scale_factor,
                 })
@@ -312,6 +350,7 @@ impl Engine {
         let webview = WebViewBuilder::new(&servo, offscreen_context.clone())
             .url(initial_url)
             .hidpi_scale_factor(Scale::new(scale_factor))
+            .user_content_manager(user_content_manager.clone())
             .delegate(make_delegate())
             .build();
         tabs.webviews.borrow_mut().push(webview);
@@ -323,6 +362,7 @@ impl Engine {
             tabs,
             blocker,
             permissions,
+            user_content_manager,
             delegate_factory: make_delegate,
             scale_factor,
         })
@@ -472,6 +512,7 @@ impl Engine {
         let webview = WebViewBuilder::new(&self.servo, self.offscreen_context.clone())
             .url(url)
             .hidpi_scale_factor(Scale::new(self.scale_factor))
+            .user_content_manager(self.user_content_manager.clone())
             .delegate((self.delegate_factory)())
             .build();
         let new_idx = {

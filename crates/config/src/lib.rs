@@ -57,11 +57,44 @@ pub struct SearchEngine {
     pub template: String,
 }
 
+/// Metadata describing a built-in search engine preset and its specialty.
+#[derive(Debug, Clone)]
+pub struct SearchEnginePreset {
+    pub engine: SearchEngine,
+    pub homepage: &'static str,
+    pub specialty: &'static str,
+}
+
+/// Curated list of commonly used websites for address-bar autofill.
+pub const POPULAR_SITES: &[(&str, &str)] = &[
+    ("Google", "https://www.google.com"),
+    ("YouTube", "https://www.youtube.com"),
+    ("GitHub", "https://github.com"),
+    ("Reddit", "https://www.reddit.com"),
+    ("Wikipedia", "https://en.wikipedia.org"),
+    ("Bing", "https://www.bing.com"),
+    ("DuckDuckGo", "https://duckduckgo.com"),
+    ("X (Twitter)", "https://x.com"),
+    ("Gmail", "https://mail.google.com"),
+    ("Stack Overflow", "https://stackoverflow.com"),
+    ("Amazon", "https://www.amazon.com"),
+    ("Netflix", "https://www.netflix.com"),
+    ("Twitch", "https://www.twitch.tv"),
+    ("Discord", "https://discord.com/app"),
+    ("WhatsApp Web", "https://web.whatsapp.com"),
+    ("Instagram", "https://www.instagram.com"),
+    ("LinkedIn", "https://www.linkedin.com"),
+    ("Microsoft", "https://www.microsoft.com"),
+    ("Hacker News", "https://news.ycombinator.com"),
+    ("Docs.rs", "https://docs.rs"),
+    ("Crates.io", "https://crates.io"),
+];
+
 impl Default for SearchEngine {
     fn default() -> Self {
         Self {
-            name: "DuckDuckGo".to_owned(),
-            template: "https://duckduckgo.com/?q={query}".to_owned(),
+            name: "Google".to_owned(),
+            template: "https://www.google.com/search?q={query}".to_owned(),
         }
     }
 }
@@ -80,32 +113,120 @@ impl SearchEngine {
         Ok(parsed)
     }
 
-    /// Built-in privacy-respecting search engine presets for the Settings UI.
-    pub fn presets() -> Vec<Self> {
+    /// Built-in search engine presets with homepage and specialty description.
+    pub fn preset_infos() -> Vec<SearchEnginePreset> {
         vec![
-            Self::default(),
-            Self {
-                name: "Brave Search".to_owned(),
-                template: "https://search.brave.com/search?q={query}".to_owned(),
+            SearchEnginePreset {
+                engine: Self {
+                    name: "Google".to_owned(),
+                    template: "https://www.google.com/search?q={query}".to_owned(),
+                },
+                homepage: "https://www.google.com",
+                specialty: "Largest web index, fastest general answers, maps & image search.",
             },
-            Self {
-                name: "Startpage".to_owned(),
-                template: "https://www.startpage.com/sp/search?query={query}".to_owned(),
+            SearchEnginePreset {
+                engine: Self {
+                    name: "Bing".to_owned(),
+                    template: "https://www.bing.com/search?q={query}".to_owned(),
+                },
+                homepage: "https://www.bing.com",
+                specialty: "Strong video/image previews, news, shopping & Microsoft integration.",
             },
-            Self {
-                name: "Ecosia".to_owned(),
-                template: "https://www.ecosia.org/search?q={query}".to_owned(),
+            SearchEnginePreset {
+                engine: Self {
+                    name: "DuckDuckGo".to_owned(),
+                    template: "https://duckduckgo.com/?q={query}".to_owned(),
+                },
+                homepage: "https://duckduckgo.com",
+                specialty: "Privacy-first: zero search tracking, no profiling & !bang shortcuts.",
             },
-            Self {
-                name: "Wikipedia".to_owned(),
-                template: "https://en.wikipedia.org/wiki/Special:Search?search={query}".to_owned(),
+            SearchEnginePreset {
+                engine: Self {
+                    name: "Brave Search".to_owned(),
+                    template: "https://search.brave.com/search?q={query}".to_owned(),
+                },
+                homepage: "https://search.brave.com",
+                specialty: "Independent search index with zero tracking and clean results.",
+            },
+            SearchEnginePreset {
+                engine: Self {
+                    name: "Startpage".to_owned(),
+                    template: "https://www.startpage.com/sp/search?query={query}".to_owned(),
+                },
+                homepage: "https://www.startpage.com",
+                specialty: "Google search quality proxied anonymously with zero tracking.",
+            },
+            SearchEnginePreset {
+                engine: Self {
+                    name: "Ecosia".to_owned(),
+                    template: "https://www.ecosia.org/search?q={query}".to_owned(),
+                },
+                homepage: "https://www.ecosia.org",
+                specialty: "Eco-friendly search that funds reforestation with ad revenue.",
+            },
+            SearchEnginePreset {
+                engine: Self {
+                    name: "Wikipedia".to_owned(),
+                    template: "https://en.wikipedia.org/wiki/Special:Search?search={query}"
+                        .to_owned(),
+                },
+                homepage: "https://en.wikipedia.org",
+                specialty: "Direct encyclopedia lookup for reference, facts & history.",
             },
         ]
+    }
+
+    /// Built-in search engine presets for the Settings UI.
+    pub fn presets() -> Vec<Self> {
+        Self::preset_infos().into_iter().map(|p| p.engine).collect()
     }
 }
 
 fn default_true() -> bool {
     true
+}
+
+fn default_false() -> bool {
+    false
+}
+
+/// Preset neon and brand accent colors (`name`, `[R, G, B]`).
+pub const ACCENT_PRESETS: &[(&str, [u8; 3])] = &[
+    ("Rust Orange", [217, 98, 43]),
+    ("GX Crimson", [250, 30, 78]),
+    ("Cyber Cyan", [0, 229, 255]),
+    ("Ultraviolet", [155, 81, 224]),
+    ("Emerald", [0, 230, 118]),
+    ("Amber", [229, 160, 59]),
+];
+
+/// Built-in Opening Hub (New Tab) wallpaper presets.
+pub const WALLPAPER_PRESETS: &[&str] = &[
+    "Warm Obsidian",
+    "Midnight Grid",
+    "Crimson Void",
+    "Cyber Horizon",
+    "Pure Obsidian",
+    "Deep Emerald",
+];
+
+/// Visual customization settings for the browser chrome and Opening Hub.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ThemeSettings {
+    pub accent_rgb: [u8; 3],
+    pub wallpaper: String,
+    #[serde(default = "default_true")]
+    pub show_sidebar: bool,
+}
+
+impl Default for ThemeSettings {
+    fn default() -> Self {
+        Self {
+            accent_rgb: [217, 98, 43],
+            wallpaper: "Warm Obsidian".to_owned(),
+            show_sidebar: true,
+        }
+    }
 }
 
 /// Browser settings persisted to SQLite (never written in Private mode).
@@ -115,18 +236,24 @@ pub struct Settings {
     pub search_engine: SearchEngine,
     pub adblock_enabled: bool,
     pub private_mode_default: bool,
-    #[serde(default = "default_true")]
+    #[serde(default = "default_false")]
     pub restore_session: bool,
+    #[serde(default)]
+    pub first_run_complete: bool,
+    #[serde(default)]
+    pub theme: ThemeSettings,
 }
 
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            homepage: "https://example.com".to_owned(),
+            homepage: "about:home".to_owned(),
             search_engine: SearchEngine::default(),
             adblock_enabled: true,
             private_mode_default: false,
-            restore_session: true,
+            restore_session: false,
+            first_run_complete: false,
+            theme: ThemeSettings::default(),
         }
     }
 }
@@ -333,7 +460,7 @@ mod tests {
         let url = parse_address_input("rust browser engine", &engine).unwrap();
         assert_eq!(
             url.as_str(),
-            "https://duckduckgo.com/?q=rust+browser+engine"
+            "https://www.google.com/search?q=rust+browser+engine"
         );
     }
 

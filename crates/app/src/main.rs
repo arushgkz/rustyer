@@ -1,9 +1,10 @@
 //! Rustyer desktop web browser (Stage 3: daily essentials — downloads, find-in-page, session restore, context menus).
 
-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+#![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 
 mod chrome;
 mod downloads;
+mod icons;
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -613,6 +614,8 @@ impl ApplicationHandler<WakerEvent> for AppState {
                 .map(|u| u.to_string())
                 .unwrap_or_else(|| initial_url.to_string());
             let chrome = ChromeState::new(active_addr, settings.clone());
+            let homepage = parse_address_input(&settings.homepage, &settings.search_engine)
+                .unwrap_or_else(|_| Url::parse("about:home").expect("valid about:home URL"));
             *self = Self::Running(Box::new(RunningState {
                 host,
                 engine,
@@ -620,7 +623,7 @@ impl ApplicationHandler<WakerEvent> for AppState {
                 egui_painter,
                 chrome,
                 downloads,
-                homepage: initial_url.clone(),
+                homepage,
                 settings: settings.clone(),
                 storage: storage.clone(),
                 private_mode: *private_mode,
@@ -698,21 +701,27 @@ impl ApplicationHandler<WakerEvent> for AppState {
                         _ => {}
                     }
                 }
-                if egui_resp.consumed || state.chrome.pointer_over_chrome {
+                // Only block web-page clicks when the pointer is actually over browser
+                // chrome (tab strip, toolbar, bookmarks bar, sidebar, drawer, or modal).
+                // Do not gate on `egui_resp.consumed`, because `CentralPanel` consumes
+                // pointer events even inside the web viewport in `egui 0.38`.
+                if state.chrome.pointer_over_chrome {
                     return;
                 }
                 let (x, y) = state.cursor_pos.get();
                 if let Some((vx, vy)) = state.viewport_local_pos(x, y) {
                     state.engine.handle_mouse_button(button, btn_state, vx, vy);
+                    state.host.window.request_redraw();
                 }
             }
             WindowEvent::MouseWheel { delta, .. } => {
-                if egui_resp.consumed || state.chrome.pointer_over_chrome {
+                if state.chrome.pointer_over_chrome {
                     return;
                 }
                 let (x, y) = state.cursor_pos.get();
                 if let Some((vx, vy)) = state.viewport_local_pos(x, y) {
                     state.engine.handle_wheel(delta, vx, vy);
+                    state.host.window.request_redraw();
                 }
             }
             WindowEvent::KeyboardInput { event, .. } => {

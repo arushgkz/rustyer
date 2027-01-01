@@ -8,12 +8,13 @@
 
 use std::sync::Arc;
 
+use crate::icons::{Icon, icon_button, paint_icon};
 use egui::{
     Align, Color32, Context, CornerRadius, Frame, Layout, Margin, RichText, ScrollArea, Stroke,
     Vec2,
 };
 use rustyer_blocker::BlockerStats;
-use rustyer_config::{SearchEngine, Settings};
+use rustyer_config::{ACCENT_PRESETS, POPULAR_SITES, SearchEngine, Settings, WALLPAPER_PRESETS};
 use rustyer_engine::{PermissionPrompt, TabInfo, ViewportBlitCallback};
 use rustyer_storage::{Bookmark, DownloadRecord, DownloadStatus, HistoryEntry};
 
@@ -69,6 +70,7 @@ pub enum ChromeAction {
 /// Transient state backing the browser chrome.
 pub struct ChromeState {
     pub address_text: String,
+    pub hub_search_text: String,
     pub focus_address_bar: bool,
     pub address_error: Option<String>,
     pub find_bar_open: bool,
@@ -98,6 +100,7 @@ impl ChromeState {
     pub fn new(initial_url: String, settings: Settings) -> Self {
         Self {
             address_text: initial_url,
+            hub_search_text: String::new(),
             focus_address_bar: false,
             address_error: None,
             find_bar_open: false,
@@ -161,20 +164,55 @@ pub struct ChromeSnapshot<'a> {
     pub viewport_blit: Option<ViewportBlitCallback>,
 }
 
-/// Applies a clean, dark-neutral privacy browser theme to `egui::Context`.
+/// Applies the Stitch `Rustyer — Desktop Browser Design System` tokens and fonts
+/// (`Inter` for UI, `Source Code Pro` for monospace/URLs) to `egui::Context`.
 pub fn apply_theme(ctx: &Context) {
+    let mut fonts = egui::FontDefinitions::default();
+    fonts.font_data.insert(
+        "inter".to_owned(),
+        std::sync::Arc::new(egui::FontData::from_static(include_bytes!(
+            "../../../assets/fonts/Inter.ttf"
+        ))),
+    );
+    fonts.font_data.insert(
+        "source_code_pro".to_owned(),
+        std::sync::Arc::new(egui::FontData::from_static(include_bytes!(
+            "../../../assets/fonts/SourceCodePro.ttf"
+        ))),
+    );
+    fonts
+        .families
+        .entry(egui::FontFamily::Proportional)
+        .or_default()
+        .insert(0, "inter".to_owned());
+    fonts
+        .families
+        .entry(egui::FontFamily::Monospace)
+        .or_default()
+        .insert(0, "source_code_pro".to_owned());
+    ctx.set_fonts(fonts);
+
     let mut visuals = egui::Visuals::dark();
-    visuals.window_fill = Color32::from_rgb(24, 26, 31);
-    visuals.panel_fill = Color32::from_rgb(28, 30, 36);
-    visuals.faint_bg_color = Color32::from_rgb(36, 39, 46);
-    visuals.extreme_bg_color = Color32::from_rgb(18, 20, 24);
-    visuals.widgets.inactive.bg_fill = Color32::from_rgb(40, 44, 52);
-    visuals.widgets.inactive.corner_radius = CornerRadius::same(6);
-    visuals.widgets.hovered.bg_fill = Color32::from_rgb(52, 57, 68);
-    visuals.widgets.hovered.corner_radius = CornerRadius::same(6);
-    visuals.widgets.active.bg_fill = Color32::from_rgb(66, 73, 88);
-    visuals.widgets.active.corner_radius = CornerRadius::same(6);
-    visuals.selection.bg_fill = Color32::from_rgb(76, 130, 224);
+    // Layer 0: #141211 background | Layer 1: #1F1C1A surface | Layer 2: #292523 elevated
+    visuals.window_fill = Color32::from_rgb(20, 18, 17);
+    visuals.panel_fill = Color32::from_rgb(31, 28, 26);
+    visuals.faint_bg_color = Color32::from_rgb(41, 37, 35);
+    visuals.extreme_bg_color = Color32::from_rgb(20, 18, 17);
+    visuals.override_text_color = Some(Color32::from_rgb(242, 237, 232));
+    visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0, Color32::from_rgb(51, 48, 47));
+    visuals.widgets.inactive.bg_fill = Color32::from_rgb(41, 37, 35);
+    visuals.widgets.inactive.bg_stroke = Stroke::new(1.0, Color32::from_rgb(51, 48, 47));
+    visuals.widgets.inactive.corner_radius = CornerRadius::same(8);
+    visuals.widgets.hovered.bg_fill = Color32::from_rgb(51, 48, 47);
+    visuals.widgets.hovered.bg_stroke = Stroke::new(1.0, Color32::from_rgb(80, 75, 72));
+    visuals.widgets.hovered.corner_radius = CornerRadius::same(8);
+    visuals.widgets.active.bg_fill = Color32::from_rgb(55, 26, 14);
+    visuals.widgets.active.bg_stroke = Stroke::new(1.0, Color32::from_rgb(217, 98, 43));
+    visuals.widgets.active.corner_radius = CornerRadius::same(8);
+    visuals.selection.bg_fill = Color32::from_rgb(217, 98, 43);
+    visuals.selection.stroke = Stroke::new(1.0, Color32::from_rgb(20, 18, 17));
+    visuals.window_corner_radius = CornerRadius::same(8);
+    visuals.window_stroke = Stroke::new(1.0, Color32::from_rgb(51, 48, 47));
     ctx.set_visuals(visuals);
 }
 
@@ -186,35 +224,49 @@ pub fn render(
 ) -> Vec<ChromeAction> {
     let ctx = root_ui.ctx().clone();
     let mut actions = Vec::new();
+    let [ar, ag, ab] = state.settings_draft.theme.accent_rgb;
     let accent = if snapshot.private_mode {
-        Color32::from_rgb(147, 112, 219)
+        Color32::from_rgb(155, 81, 224)
     } else {
-        Color32::from_rgb(76, 130, 224)
+        Color32::from_rgb(ar, ag, ab)
     };
 
-    // --- Tab strip ---
+    // --- Tab strip (38px per DESIGN.md, #141211 background) ---
     egui::Panel::top("rustyer_tabs")
-        .exact_size(34.0)
+        .exact_size(38.0)
         .frame(
             Frame::new()
-                .fill(Color32::from_rgb(20, 22, 27))
-                .inner_margin(Margin::symmetric(6, 4)),
+                .fill(Color32::from_rgb(20, 18, 17))
+                .inner_margin(Margin::symmetric(8, 5)),
         )
         .show(root_ui, |ui| {
             ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 4.0;
+                ui.spacing_mut().item_spacing.x = 6.0;
+
+                // Rustyer brand mark + label (matches MainBrowserWindow.html).
+                let (logo_rect, _) =
+                    ui.allocate_exact_size(Vec2::splat(18.0), egui::Sense::hover());
+                paint_icon(ui.painter(), logo_rect, Icon::Logo, accent);
+                ui.label(
+                    RichText::new("Rustyer")
+                        .size(12.5)
+                        .strong()
+                        .color(Color32::from_rgb(242, 237, 232)),
+                );
+                ui.add_space(4.0);
 
                 if snapshot.private_mode {
                     let badge = Frame::new()
-                        .fill(Color32::from_rgb(68, 45, 110))
+                        .fill(Color32::from_rgb(55, 26, 14))
+                        .stroke(Stroke::new(1.0, accent))
                         .corner_radius(CornerRadius::same(4))
-                        .inner_margin(Margin::symmetric(6, 2));
+                        .inner_margin(Margin::symmetric(7, 2));
                     badge.show(ui, |ui| {
                         ui.label(
                             RichText::new("Private")
                                 .size(11.0)
                                 .strong()
-                                .color(Color32::from_rgb(225, 205, 255)),
+                                .color(Color32::from_rgb(255, 181, 152)),
                         );
                     });
                 }
@@ -228,21 +280,21 @@ pub fn render(
                             for (idx, tab) in snapshot.tabs.iter().enumerate() {
                                 let is_active = idx == snapshot.active_tab;
                                 let bg = if is_active {
-                                    Color32::from_rgb(38, 42, 50)
+                                    Color32::from_rgb(31, 28, 26)
                                 } else {
-                                    Color32::from_rgb(26, 29, 35)
+                                    Color32::from_rgb(20, 18, 17)
                                 };
                                 let stroke = if is_active {
                                     Stroke::new(1.0, accent)
                                 } else {
-                                    Stroke::new(1.0, Color32::from_rgb(42, 46, 54))
+                                    Stroke::new(1.0, Color32::from_rgb(38, 35, 33))
                                 };
 
                                 Frame::new()
                                     .fill(bg)
                                     .stroke(stroke)
-                                    .corner_radius(CornerRadius::same(6))
-                                    .inner_margin(Margin::symmetric(8, 3))
+                                    .corner_radius(CornerRadius::same(8))
+                                    .inner_margin(Margin::symmetric(10, 4))
                                     .show(ui, |ui| {
                                         ui.horizontal(|ui| {
                                             if tab.loading {
@@ -295,16 +347,18 @@ pub fn render(
                                             });
 
                                             if tab_count > 1 {
-                                                let close_btn = ui.add(
-                                                    egui::Button::new(
-                                                        RichText::new("×").size(12.0).color(
-                                                            Color32::from_rgb(160, 168, 182),
-                                                        ),
-                                                    )
-                                                    .frame(false)
-                                                    .min_size(Vec2::splat(16.0)),
+                                                let close_btn = icon_button(
+                                                    ui,
+                                                    Icon::Close,
+                                                    11.0,
+                                                    Vec2::splat(18.0),
+                                                    Color32::from_rgb(143, 139, 137),
+                                                    Color32::from_rgb(51, 48, 47),
+                                                    false,
+                                                    accent,
+                                                    "Close tab",
                                                 );
-                                                if close_btn.on_hover_text("Close tab").clicked() {
+                                                if close_btn.clicked() {
                                                     actions.push(ChromeAction::CloseTab(idx));
                                                 }
                                             }
@@ -314,48 +368,108 @@ pub fn render(
                         });
                     });
 
-                if ui
-                    .button(RichText::new("+").size(14.0).strong())
-                    .on_hover_text("New tab (Ctrl+T)")
-                    .clicked()
+                if icon_button(
+                    ui,
+                    Icon::Add,
+                    14.0,
+                    Vec2::splat(26.0),
+                    Color32::from_rgb(175, 170, 168),
+                    Color32::from_rgb(41, 37, 35),
+                    false,
+                    accent,
+                    "New tab (Ctrl+T)",
+                )
+                .clicked()
                 {
                     actions.push(ChromeAction::NewTab);
                 }
             });
         });
 
-    // --- Navigation toolbar ---
+    // --- Navigation toolbar (44px per DESIGN.md, #1F1C1A surface, #33302F hairline border) ---
     egui::Panel::top("rustyer_toolbar")
-        .exact_size(40.0)
+        .exact_size(44.0)
         .frame(
             Frame::new()
-                .fill(Color32::from_rgb(28, 30, 36))
-                .inner_margin(Margin::symmetric(8, 5))
-                .stroke(Stroke::new(1.0, Color32::from_rgb(42, 46, 54))),
+                .fill(Color32::from_rgb(31, 28, 26))
+                .inner_margin(Margin::symmetric(8, 6))
+                .stroke(Stroke::new(1.0, Color32::from_rgb(51, 48, 47))),
         )
         .show(root_ui, |ui| {
             ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 5.0;
+                ui.spacing_mut().item_spacing.x = 4.0;
 
-                if ui
-                    .add_enabled(snapshot.can_go_back, egui::Button::new("◀"))
-                    .on_hover_text("Back (Alt+Left)")
-                    .clicked()
+                let nav_color = Color32::from_rgb(200, 195, 190);
+                let nav_hover = Color32::from_rgb(41, 37, 35);
+                if icon_button(
+                    ui,
+                    Icon::ArrowBack,
+                    16.0,
+                    Vec2::splat(30.0),
+                    if snapshot.can_go_back {
+                        nav_color
+                    } else {
+                        Color32::from_rgb(95, 91, 89)
+                    },
+                    nav_hover,
+                    false,
+                    accent,
+                    "Back (Alt+Left)",
+                )
+                .clicked()
+                    && snapshot.can_go_back
                 {
                     actions.push(ChromeAction::GoBack);
                 }
-                if ui
-                    .add_enabled(snapshot.can_go_forward, egui::Button::new("▶"))
-                    .on_hover_text("Forward (Alt+Right)")
-                    .clicked()
+                if icon_button(
+                    ui,
+                    Icon::ArrowForward,
+                    16.0,
+                    Vec2::splat(30.0),
+                    if snapshot.can_go_forward {
+                        nav_color
+                    } else {
+                        Color32::from_rgb(95, 91, 89)
+                    },
+                    nav_hover,
+                    false,
+                    accent,
+                    "Forward (Alt+Right)",
+                )
+                .clicked()
+                    && snapshot.can_go_forward
                 {
                     actions.push(ChromeAction::GoForward);
                 }
                 if snapshot.is_loading {
-                    if ui.button("✕").on_hover_text("Stop (Esc)").clicked() {
+                    if icon_button(
+                        ui,
+                        Icon::Close,
+                        15.0,
+                        Vec2::splat(30.0),
+                        nav_color,
+                        nav_hover,
+                        false,
+                        accent,
+                        "Stop (Esc)",
+                    )
+                    .clicked()
+                    {
                         actions.push(ChromeAction::Stop);
                     }
-                } else if ui.button("↻").on_hover_text("Reload (Ctrl+R)").clicked() {
+                } else if icon_button(
+                    ui,
+                    Icon::Refresh,
+                    15.0,
+                    Vec2::splat(30.0),
+                    nav_color,
+                    nav_hover,
+                    false,
+                    accent,
+                    "Reload (Ctrl+R)",
+                )
+                .clicked()
+                {
                     actions.push(ChromeAction::Reload);
                 }
 
@@ -372,11 +486,18 @@ pub fn render(
                 // Subtle TLS / scheme indicator chip inside the toolbar.
                 let (scheme_label, scheme_color) = scheme_indicator(snapshot.active_url);
                 Frame::new()
-                    .fill(Color32::from_rgb(38, 42, 50))
-                    .corner_radius(CornerRadius::same(4))
-                    .inner_margin(Margin::symmetric(5, 3))
+                    .fill(Color32::from_rgb(20, 18, 17))
+                    .stroke(Stroke::new(1.0, Color32::from_rgb(51, 48, 47)))
+                    .corner_radius(CornerRadius::same(6))
+                    .inner_margin(Margin::symmetric(6, 4))
                     .show(ui, |ui| {
-                        ui.label(RichText::new(scheme_label).size(10.0).color(scheme_color));
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 4.0;
+                            let (lr, _) =
+                                ui.allocate_exact_size(Vec2::splat(12.0), egui::Sense::hover());
+                            paint_icon(ui.painter(), lr, Icon::Lock, scheme_color);
+                            ui.label(RichText::new(scheme_label).size(10.0).color(scheme_color));
+                        });
                     });
 
                 let address_id = egui::Id::unique("rustyer_address_bar");
@@ -404,11 +525,98 @@ pub fn render(
                     actions.push(ChromeAction::Navigate(state.address_text.clone()));
                 }
 
+                // Address-bar autofill dropdown (bookmarks, history, popular sites).
+                let show_suggestions = resp.has_focus()
+                    && !state.address_text.trim().is_empty()
+                    && !state.address_text.starts_with("http://")
+                    && !state.address_text.starts_with("https://");
+                if show_suggestions {
+                    let query = state.address_text.trim().to_ascii_lowercase();
+                    let mut suggestions: Vec<(&'static str, String, String)> = Vec::new();
+                    let mut push_unique = |kind: &'static str, title: String, url: String| {
+                        if suggestions.len() < 7 && !suggestions.iter().any(|(_, _, u)| u == &url) {
+                            suggestions.push((kind, title, url));
+                        }
+                    };
+                    for bm in state.bookmarks.iter() {
+                        if bm.url.to_ascii_lowercase().contains(&query)
+                            || bm.title.to_ascii_lowercase().contains(&query)
+                        {
+                            push_unique("*", bm.title.clone(), bm.url.clone());
+                        }
+                    }
+                    for item in state.history.iter() {
+                        if item.url.to_ascii_lowercase().contains(&query)
+                            || item.title.to_ascii_lowercase().contains(&query)
+                        {
+                            let title = if item.title.is_empty() {
+                                item.url.clone()
+                            } else {
+                                item.title.clone()
+                            };
+                            push_unique("H", title, item.url.clone());
+                        }
+                    }
+                    for &(name, url) in POPULAR_SITES {
+                        if name.to_ascii_lowercase().contains(&query)
+                            || url.to_ascii_lowercase().contains(&query)
+                        {
+                            push_unique("•", name.to_owned(), url.to_owned());
+                        }
+                    }
+                    if !suggestions.is_empty() {
+                        let dropdown_pos = resp.rect.left_bottom() + egui::vec2(0.0, 2.0);
+                        egui::Area::new(egui::Id::unique("rustyer_autofill_dropdown"))
+                            .fixed_pos(dropdown_pos)
+                            .order(egui::Order::Foreground)
+                            .show(&ctx, |ui| {
+                                Frame::new()
+                                    .fill(Color32::from_rgb(28, 31, 38))
+                                    .stroke(Stroke::new(1.0, Color32::from_rgb(68, 76, 94)))
+                                    .corner_radius(CornerRadius::same(6))
+                                    .inner_margin(Margin::same(4))
+                                    .show(ui, |ui| {
+                                        ui.set_min_width(resp.rect.width().max(260.0));
+                                        for (kind, title, url) in suggestions {
+                                            let label = format!("{kind}  {title}  —  {url}");
+                                            if ui
+                                                .add(
+                                                    egui::Button::new(
+                                                        RichText::new(label).size(12.0).color(
+                                                            Color32::from_rgb(225, 230, 240),
+                                                        ),
+                                                    )
+                                                    .frame(false)
+                                                    .truncate(),
+                                                )
+                                                .clicked()
+                                            {
+                                                state.address_text = url.clone();
+                                                actions.push(ChromeAction::Navigate(url));
+                                            }
+                                        }
+                                    });
+                            });
+                    }
+                }
+
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    let menu_btn = ui
-                        .selectable_label(state.drawer.is_some(), "☰")
-                        .on_hover_text("History, Bookmarks & Settings");
-                    if menu_btn.clicked() {
+                    let nav_color = Color32::from_rgb(175, 170, 168);
+                    let nav_hover = Color32::from_rgb(41, 37, 35);
+
+                    if icon_button(
+                        ui,
+                        Icon::MoreVert,
+                        15.0,
+                        Vec2::splat(28.0),
+                        nav_color,
+                        nav_hover,
+                        state.drawer.is_some(),
+                        accent,
+                        "History, Bookmarks & Settings",
+                    )
+                    .clicked()
+                    {
                         if state.drawer.is_some() {
                             state.drawer = None;
                         } else {
@@ -417,38 +625,84 @@ pub fn render(
                         }
                     }
 
-                    let shield_text = if snapshot.adblock_enabled {
-                        format!("Shield {}", snapshot.blocker_stats.blocked)
-                    } else {
-                        "Shield Off".to_owned()
-                    };
+                    if icon_button(
+                        ui,
+                        Icon::Settings,
+                        15.0,
+                        Vec2::splat(28.0),
+                        nav_color,
+                        nav_hover,
+                        state.drawer == Some(DrawerTab::Settings),
+                        accent,
+                        "Settings & Theme",
+                    )
+                    .clicked()
+                    {
+                        toggle_drawer(state, DrawerTab::Settings, &mut actions);
+                    }
+
+                    if icon_button(
+                        ui,
+                        Icon::Download,
+                        15.0,
+                        Vec2::splat(28.0),
+                        nav_color,
+                        nav_hover,
+                        state.drawer == Some(DrawerTab::Downloads),
+                        accent,
+                        "Downloads",
+                    )
+                    .clicked()
+                    {
+                        toggle_drawer(state, DrawerTab::Downloads, &mut actions);
+                    }
+
                     let shield_color = if snapshot.adblock_enabled {
-                        Color32::from_rgb(104, 211, 145)
+                        Color32::from_rgb(76, 175, 125)
                     } else {
-                        Color32::from_rgb(160, 168, 182)
+                        Color32::from_rgb(143, 139, 137)
                     };
-                    let shield_btn = ui
-                        .add(
-                            egui::Button::new(
-                                RichText::new(shield_text).size(11.5).color(shield_color),
-                            )
-                            .selected(state.blocker_popover_open),
-                        )
-                        .on_hover_text("Ad & tracker blocker (Ctrl+Shift+D)");
-                    if shield_btn.clicked() {
+                    if icon_button(
+                        ui,
+                        Icon::Shield,
+                        15.0,
+                        Vec2::splat(28.0),
+                        shield_color,
+                        nav_hover,
+                        state.blocker_popover_open,
+                        accent,
+                        &format!(
+                            "Privacy Shield ({} blocked)",
+                            snapshot.blocker_stats.blocked
+                        ),
+                    )
+                    .clicked()
+                    {
                         state.blocker_popover_open = !state.blocker_popover_open;
                     }
 
-                    let star_label = if is_bookmarked { "★" } else { "☆" };
-                    let star_color = if is_bookmarked {
-                        Color32::from_rgb(246, 201, 69)
+                    let star_icon = if is_bookmarked {
+                        Icon::StarFilled
                     } else {
-                        Color32::from_rgb(200, 206, 218)
+                        Icon::StarOutline
                     };
-                    if ui
-                        .button(RichText::new(star_label).size(14.0).color(star_color))
-                        .on_hover_text("Bookmark page (Ctrl+B)")
-                        .clicked()
+                    let star_color = if is_bookmarked {
+                        Color32::from_rgb(229, 160, 59)
+                    } else {
+                        nav_color
+                    };
+                    if icon_button(
+                        ui,
+                        star_icon,
+                        15.0,
+                        Vec2::splat(28.0),
+                        star_color,
+                        nav_hover,
+                        false,
+                        accent,
+                        "Bookmark page (Ctrl+B)",
+                    )
+                    .clicked()
                     {
                         actions.push(ChromeAction::ToggleBookmark);
                     }
@@ -603,6 +857,89 @@ pub fn render(
             });
     }
 
+    // --- First-run Search Engine setup modal ---
+    if !state.settings_draft.first_run_complete && !snapshot.private_mode {
+        egui::Window::new("Welcome to Rustyer — Choose your search engine")
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .default_width(500.0)
+            .frame(
+                Frame::new()
+                    .fill(Color32::from_rgb(24, 27, 34))
+                    .stroke(Stroke::new(1.0, Color32::from_rgb(70, 90, 130)))
+                    .corner_radius(CornerRadius::same(10))
+                    .inner_margin(Margin::same(18)),
+            )
+            .show(&ctx, |ui| {
+                ui.label(
+                    RichText::new(
+                        "Pick your default search engine (you can change it anytime in Settings):",
+                    )
+                    .size(12.5)
+                    .color(Color32::from_rgb(195, 205, 220)),
+                );
+                ui.add_space(10.0);
+
+                for preset in SearchEngine::preset_infos() {
+                    let selected = state.settings_draft.search_engine.name == preset.engine.name;
+                    let card_fill = if selected {
+                        Color32::from_rgb(38, 52, 78)
+                    } else {
+                        Color32::from_rgb(31, 34, 42)
+                    };
+                    Frame::new()
+                        .fill(card_fill)
+                        .stroke(Stroke::new(
+                            1.0,
+                            if selected {
+                                Color32::from_rgb(100, 145, 225)
+                            } else {
+                                Color32::from_rgb(48, 54, 66)
+                            },
+                        ))
+                        .corner_radius(CornerRadius::same(6))
+                        .inner_margin(Margin::symmetric(10, 7))
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            let resp = ui.radio(
+                                selected,
+                                RichText::new(&preset.engine.name).strong().size(13.5),
+                            );
+                            if resp.clicked() {
+                                state.settings_draft.search_engine = preset.engine.clone();
+                                state.settings_draft.homepage = preset.homepage.to_owned();
+                            }
+                            ui.label(
+                                RichText::new(preset.specialty)
+                                    .size(11.5)
+                                    .color(Color32::from_rgb(175, 185, 205)),
+                            );
+                        });
+                    ui.add_space(5.0);
+                }
+
+                ui.add_space(10.0);
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if ui
+                        .button(
+                            RichText::new("  Get Started  ")
+                                .size(13.0)
+                                .strong()
+                                .color(Color32::from_rgb(245, 248, 255)),
+                        )
+                        .clicked()
+                    {
+                        let mut saved = state.settings_draft.clone();
+                        saved.first_run_complete = true;
+                        let target = saved.homepage.clone();
+                        actions.push(ChromeAction::SaveSettings(saved));
+                        actions.push(ChromeAction::Navigate(target));
+                    }
+                });
+            });
+    }
+
     // --- Right-hand drawer (History / Bookmarks / Downloads / Settings) ---
     if let Some(active_drawer) = state.drawer {
         egui::Panel::right("rustyer_drawer")
@@ -694,14 +1031,181 @@ pub fn render(
         state.blocker_popover_open = open;
     }
 
-    // --- Central Servo WebView viewport ---
+    // --- Bookmarks Bar (34px per DESIGN.md, #141211 background, #262321 bottom border) ---
+    egui::Panel::top("rustyer_bookmarks_bar")
+        .exact_size(34.0)
+        .frame(
+            Frame::new()
+                .fill(Color32::from_rgb(20, 18, 17))
+                .inner_margin(Margin::symmetric(10, 4))
+                .stroke(Stroke::new(1.0, Color32::from_rgb(38, 35, 33))),
+        )
+        .show(root_ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                let quick_btn = |ui: &mut egui::Ui, icon: Icon, label: &str| {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 4.0;
+                        let (ir, _) =
+                            ui.allocate_exact_size(Vec2::splat(13.0), egui::Sense::hover());
+                        paint_icon(ui.painter(), ir, icon, Color32::from_rgb(175, 170, 168));
+                        ui.add(
+                            egui::Button::new(
+                                RichText::new(label)
+                                    .size(12.0)
+                                    .color(Color32::from_rgb(175, 170, 168)),
+                            )
+                            .frame(false),
+                        )
+                    })
+                    .inner
+                };
+
+                if quick_btn(ui, Icon::Home, "Home").clicked() {
+                    actions.push(ChromeAction::Navigate("about:home".to_owned()));
+                }
+                if quick_btn(ui, Icon::History, "History").clicked() {
+                    toggle_drawer(state, DrawerTab::History, &mut actions);
+                }
+                if quick_btn(ui, Icon::Download, "Downloads").clicked() {
+                    toggle_drawer(state, DrawerTab::Downloads, &mut actions);
+                }
+                ui.separator();
+                for bm in state.bookmarks.iter().take(6) {
+                    let label = if bm.title.trim().is_empty() {
+                        truncate_label(&bm.url, 18)
+                    } else {
+                        truncate_label(&bm.title, 18)
+                    };
+                    if quick_btn(ui, Icon::Bookmark, &label).clicked() {
+                        actions.push(ChromeAction::Navigate(bm.url.clone()));
+                    }
+                }
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if quick_btn(ui, Icon::FolderOpen, "All Bookmarks").clicked() {
+                        toggle_drawer(state, DrawerTab::Bookmarks, &mut actions);
+                    }
+                });
+            });
+        });
+
+    // --- Optional compact GX-style Left Vertical Sidebar (crisp vector icons) ---
+    if state.settings_draft.theme.show_sidebar {
+        egui::Panel::left("rustyer_gx_sidebar")
+            .exact_size(46.0)
+            .frame(
+                Frame::new()
+                    .fill(Color32::from_rgb(20, 18, 17))
+                    .inner_margin(Margin::symmetric(6, 10))
+                    .stroke(Stroke::new(1.0, Color32::from_rgb(38, 35, 33))),
+            )
+            .show(root_ui, |ui| {
+                ui.vertical_centered(|ui| {
+                    ui.spacing_mut().item_spacing.y = 8.0;
+                    let col = Color32::from_rgb(175, 170, 168);
+                    let hov = Color32::from_rgb(41, 37, 35);
+                    if icon_button(
+                        ui,
+                        Icon::Home,
+                        17.0,
+                        Vec2::splat(34.0),
+                        col,
+                        hov,
+                        is_home_url(snapshot.active_url),
+                        accent,
+                        "Home / New Tab Hub",
+                    )
+                    .clicked()
+                    {
+                        actions.push(ChromeAction::Navigate("about:home".to_owned()));
+                    }
+                    if icon_button(
+                        ui,
+                        Icon::Bookmark,
+                        17.0,
+                        Vec2::splat(34.0),
+                        col,
+                        hov,
+                        state.drawer == Some(DrawerTab::Bookmarks),
+                        accent,
+                        "Bookmarks",
+                    )
+                    .clicked()
+                    {
+                        toggle_drawer(state, DrawerTab::Bookmarks, &mut actions);
+                    }
+                    if icon_button(
+                        ui,
+                        Icon::History,
+                        17.0,
+                        Vec2::splat(34.0),
+                        col,
+                        hov,
+                        state.drawer == Some(DrawerTab::History),
+                        accent,
+                        "History",
+                    )
+                    .clicked()
+                    {
+                        toggle_drawer(state, DrawerTab::History, &mut actions);
+                    }
+                    if icon_button(
+                        ui,
+                        Icon::Download,
+                        17.0,
+                        Vec2::splat(34.0),
+                        col,
+                        hov,
+                        state.drawer == Some(DrawerTab::Downloads),
+                        accent,
+                        "Downloads",
+                    )
+                    .clicked()
+                    {
+                        toggle_drawer(state, DrawerTab::Downloads, &mut actions);
+                    }
+                    if icon_button(
+                        ui,
+                        Icon::Settings,
+                        17.0,
+                        Vec2::splat(34.0),
+                        col,
+                        hov,
+                        state.drawer == Some(DrawerTab::Settings),
+                        accent,
+                        "Settings & Theme",
+                    )
+                    .clicked()
+                    {
+                        toggle_drawer(state, DrawerTab::Settings, &mut actions);
+                    }
+                });
+            });
+    }
+
+    // --- Central Opening Hub (Speed Dial) OR Servo WebView viewport ---
     let mut viewport_rect = egui::Rect::NOTHING;
+    let blocker_stats = snapshot.blocker_stats;
+    let blocker_rule_count = snapshot.blocker_rule_count;
+    let show_hub = is_home_url(snapshot.active_url);
     let blit_cb = snapshot.viewport_blit;
     egui::CentralPanel::default()
-        .frame(Frame::NONE.fill(Color32::from_rgb(18, 20, 24)))
+        .frame(Frame::NONE.fill(Color32::from_rgb(14, 15, 20)))
         .show(root_ui, |ui| {
             let rect = ui.max_rect();
             viewport_rect = rect;
+            if show_hub {
+                render_opening_hub(
+                    ui,
+                    rect,
+                    state,
+                    blocker_stats,
+                    blocker_rule_count,
+                    accent,
+                    &mut actions,
+                );
+                return;
+            }
             if let Some(cb) = blit_cb {
                 let cb = Arc::new(cb);
                 let paint_cb = egui::PaintCallback {
@@ -723,10 +1227,13 @@ pub fn render(
     state.viewport_rect_points = viewport_rect;
     state.wants_keyboard = ctx.egui_wants_keyboard_input();
     state.wants_pointer = ctx.egui_wants_pointer_input();
-    state.pointer_over_chrome = ctx
-        .input(|i| i.pointer.latest_pos())
-        .is_some_and(|pos| !viewport_rect.contains(pos))
-        || state.blocker_popover_open && ctx.is_pointer_over_egui();
+    let overlay_open = state.blocker_popover_open
+        || (!state.settings_draft.first_run_complete && !snapshot.private_mode);
+    state.pointer_over_chrome = show_hub
+        || ctx
+            .input(|i| i.pointer.latest_pos())
+            .is_some_and(|pos| !viewport_rect.contains(pos))
+        || (overlay_open && ctx.is_pointer_over_egui());
 
     actions
 }
@@ -1026,6 +1533,59 @@ fn render_settings_drawer(
             );
             ui.add_space(8.0);
 
+            ui.label(RichText::new("Appearance & Opening Hub").strong());
+            ui.horizontal_wrapped(|ui| {
+                for &(name, rgb) in ACCENT_PRESETS {
+                    let color = Color32::from_rgb(rgb[0], rgb[1], rgb[2]);
+                    let selected = state.settings_draft.theme.accent_rgb == rgb;
+                    let btn = egui::Button::new(
+                        RichText::new(if selected { "●" } else { " " })
+                            .color(Color32::BLACK)
+                            .strong(),
+                    )
+                    .fill(color)
+                    .stroke(Stroke::new(
+                        if selected { 2.0 } else { 1.0 },
+                        if selected {
+                            Color32::WHITE
+                        } else {
+                            Color32::from_rgb(60, 64, 76)
+                        },
+                    ))
+                    .corner_radius(CornerRadius::same(4))
+                    .min_size(Vec2::new(28.0, 24.0));
+                    if ui.add(btn).on_hover_text(name).clicked() {
+                        state.settings_draft.theme.accent_rgb = rgb;
+                    }
+                }
+            });
+            ui.horizontal(|ui| {
+                let rgb = &mut state.settings_draft.theme.accent_rgb;
+                ui.label(RichText::new("R").size(11.0));
+                ui.add(egui::Slider::new(&mut rgb[0], 0..=255).show_value(false));
+                ui.label(RichText::new("G").size(11.0));
+                ui.add(egui::Slider::new(&mut rgb[1], 0..=255).show_value(false));
+                ui.label(RichText::new("B").size(11.0));
+                ui.add(egui::Slider::new(&mut rgb[2], 0..=255).show_value(false));
+            });
+            ui.label(RichText::new("Hub Wallpaper").size(11.0));
+            egui::ComboBox::from_id_salt("hub_wallpaper_preset")
+                .selected_text(&state.settings_draft.theme.wallpaper)
+                .width(ui.available_width())
+                .show_ui(ui, |ui| {
+                    for &preset in WALLPAPER_PRESETS {
+                        let selected = state.settings_draft.theme.wallpaper == preset;
+                        if ui.selectable_label(selected, preset).clicked() {
+                            state.settings_draft.theme.wallpaper = preset.to_owned();
+                        }
+                    }
+                });
+            ui.checkbox(
+                &mut state.settings_draft.theme.show_sidebar,
+                "Show GX left sidebar",
+            );
+            ui.add_space(8.0);
+
             ui.label(RichText::new("Search engine").strong());
             let presets = SearchEngine::presets();
             egui::ComboBox::from_id_salt("search_engine_preset")
@@ -1039,6 +1599,13 @@ fn render_settings_drawer(
                         }
                     }
                 });
+            ui.label(
+                RichText::new(
+                    "Note: Google may show a reCAPTCHA check in Servo. Bing, DuckDuckGo, Brave Search, and Startpage work without CAPTCHAs.",
+                )
+                .size(10.5)
+                .color(Color32::from_rgb(230, 185, 110)),
+            );
             ui.label(RichText::new("Query template ({query})").size(11.0));
             ui.add(
                 egui::TextEdit::singleline(&mut state.settings_draft.search_engine.template)
@@ -1075,15 +1642,263 @@ fn render_settings_drawer(
         });
 }
 
+fn is_home_url(url: &str) -> bool {
+    url.is_empty() || url == "about:home" || url == "about:blank"
+}
+
+fn toggle_drawer(state: &mut ChromeState, tab: DrawerTab, actions: &mut Vec<ChromeAction>) {
+    if state.drawer == Some(tab) {
+        state.drawer = None;
+    } else {
+        state.drawer = Some(tab);
+        match tab {
+            DrawerTab::History => actions.push(ChromeAction::RequestHistory),
+            DrawerTab::Bookmarks => actions.push(ChromeAction::RequestBookmarks),
+            DrawerTab::Downloads => actions.push(ChromeAction::RequestDownloads),
+            DrawerTab::Settings => {}
+        }
+    }
+}
+
+fn wallpaper_colors(name: &str, accent: Color32) -> (Color32, Color32) {
+    match name {
+        "Warm Obsidian" => (
+            Color32::from_rgb(20, 18, 17),
+            Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 16),
+        ),
+        "Crimson Void" => (
+            Color32::from_rgb(24, 10, 18),
+            Color32::from_rgba_unmultiplied(250, 30, 78, 28),
+        ),
+        "Cyber Horizon" => (
+            Color32::from_rgb(10, 18, 28),
+            Color32::from_rgba_unmultiplied(0, 229, 255, 24),
+        ),
+        "Pure Obsidian" => (
+            Color32::from_rgb(11, 12, 15),
+            Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 14),
+        ),
+        "Deep Emerald" => (
+            Color32::from_rgb(9, 22, 18),
+            Color32::from_rgba_unmultiplied(0, 230, 118, 22),
+        ),
+        _ => (
+            Color32::from_rgb(14, 16, 24),
+            Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 22),
+        ),
+    }
+}
+
+fn render_opening_hub(
+    ui: &mut egui::Ui,
+    rect: egui::Rect,
+    state: &mut ChromeState,
+    blocker_stats: BlockerStats,
+    blocker_rule_count: usize,
+    accent: Color32,
+    actions: &mut Vec<ChromeAction>,
+) {
+    let (bg, grid_color) = wallpaper_colors(&state.settings_draft.theme.wallpaper, accent);
+    let painter = ui.painter_at(rect);
+    painter.rect_filled(rect, CornerRadius::ZERO, bg);
+
+    // Subtle Opera GX cyber-grid background.
+    let step = 48.0;
+    let mut x = rect.min.x;
+    while x < rect.max.x {
+        painter.line_segment(
+            [egui::pos2(x, rect.min.y), egui::pos2(x, rect.max.y)],
+            Stroke::new(1.0, grid_color),
+        );
+        x += step;
+    }
+    let mut y = rect.min.y;
+    while y < rect.max.y {
+        painter.line_segment(
+            [egui::pos2(rect.min.x, y), egui::pos2(rect.max.x, y)],
+            Stroke::new(1.0, grid_color),
+        );
+        y += step;
+    }
+
+    // Accent glow bar along the top edge of the hub.
+    painter.line_segment(
+        [rect.left_top(), rect.right_top()],
+        Stroke::new(2.0, accent),
+    );
+
+    let hub_rect = rect.shrink(28.0);
+    ui.scope_builder(egui::UiBuilder::new().max_rect(hub_rect), |ui| {
+        ui.vertical_centered(|ui| {
+            ui.add_space((hub_rect.height() * 0.08).clamp(16.0, 68.0));
+            let (logo_rect, _) = ui.allocate_exact_size(Vec2::splat(44.0), egui::Sense::hover());
+            paint_icon(ui.painter(), logo_rect, Icon::Logo, accent);
+            ui.add_space(6.0);
+            ui.label(
+                RichText::new("Rustyer")
+                    .size(28.0)
+                    .strong()
+                    .color(Color32::from_rgb(242, 237, 232)),
+            );
+            ui.add_space(18.0);
+
+            // Centered Stitch search pill with leading vector Search icon.
+            let search_w = (hub_rect.width() * 0.54).clamp(300.0, 600.0);
+            Frame::new()
+                .fill(Color32::from_rgb(31, 28, 26))
+                .stroke(Stroke::new(1.0, Color32::from_rgb(51, 48, 47)))
+                .corner_radius(CornerRadius::same(8))
+                .inner_margin(Margin::symmetric(12, 8))
+                .show(ui, |ui| {
+                    ui.set_width(search_w);
+                    ui.horizontal(|ui| {
+                        let (sr, _) =
+                            ui.allocate_exact_size(Vec2::splat(16.0), egui::Sense::hover());
+                        paint_icon(
+                            ui.painter(),
+                            sr,
+                            Icon::Search,
+                            Color32::from_rgb(143, 139, 137),
+                        );
+                        let resp = ui.add_sized(
+                            [search_w - 32.0, 24.0],
+                            egui::TextEdit::singleline(&mut state.hub_search_text)
+                                .id(egui::Id::unique("rustyer_hub_search"))
+                                .frame(Frame::NONE)
+                                .hint_text(format!(
+                                    "Search with {} or enter address...",
+                                    state.settings_draft.search_engine.name
+                                )),
+                        );
+                        if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                            let query = state.hub_search_text.trim().to_owned();
+                            if !query.is_empty() {
+                                state.address_text = query.clone();
+                                state.hub_search_text.clear();
+                                actions.push(ChromeAction::Navigate(query));
+                            }
+                        }
+                    });
+                });
+
+            ui.add_space(28.0);
+
+            // Shortcuts Grid (4x2 matching NewTab.html with thin-outline vector icons).
+            let tile_sites: &[(Icon, &str, &str)] = &[
+                (Icon::Globe, "Bing", "https://www.bing.com"),
+                (Icon::Shield, "DuckDuckGo", "https://duckduckgo.com"),
+                (Icon::Code, "GitHub", "https://github.com"),
+                (Icon::Book, "Wikipedia", "https://en.wikipedia.org"),
+                (Icon::Forum, "Reddit", "https://www.reddit.com"),
+                (
+                    Icon::Terminal,
+                    "Hacker News",
+                    "https://news.ycombinator.com",
+                ),
+                (Icon::Code, "Stack Overflow", "https://stackoverflow.com"),
+                (Icon::Book, "Docs.rs", "https://docs.rs"),
+            ];
+            let cols = 4;
+            let tile_w = 136.0;
+            let tile_h = 78.0;
+            let grid_w = cols as f32 * tile_w + (cols - 1) as f32 * 12.0;
+            ui.allocate_ui_with_layout(
+                Vec2::new(grid_w.min(hub_rect.width()), 190.0),
+                Layout::left_to_right(Align::Min).with_main_wrap(true),
+                |ui| {
+                    ui.spacing_mut().item_spacing = Vec2::new(12.0, 12.0);
+                    for &(icon, name, url) in tile_sites {
+                        let (rect, resp) =
+                            ui.allocate_exact_size(Vec2::new(tile_w, tile_h), egui::Sense::click());
+                        let fill = if resp.hovered() {
+                            Color32::from_rgb(41, 37, 35)
+                        } else {
+                            Color32::from_rgb(31, 28, 26)
+                        };
+                        let stroke = if resp.hovered() {
+                            Stroke::new(1.0, accent)
+                        } else {
+                            Stroke::new(1.0, Color32::from_rgb(51, 48, 47))
+                        };
+                        ui.painter().rect_filled(rect, 8.0, fill);
+                        ui.painter()
+                            .rect_stroke(rect, 8.0, stroke, egui::StrokeKind::Inside);
+                        let icon_rect = egui::Rect::from_center_size(
+                            egui::pos2(rect.center().x, rect.center().y - 12.0),
+                            Vec2::splat(20.0),
+                        );
+                        paint_icon(
+                            ui.painter(),
+                            icon_rect,
+                            icon,
+                            if resp.hovered() {
+                                accent
+                            } else {
+                                Color32::from_rgb(242, 237, 232)
+                            },
+                        );
+                        ui.painter().text(
+                            egui::pos2(rect.center().x, rect.center().y + 18.0),
+                            egui::Align2::CENTER_CENTER,
+                            name,
+                            egui::FontId::proportional(12.5),
+                            Color32::from_rgb(242, 237, 232),
+                        );
+                        if resp.on_hover_text(url).clicked() {
+                            actions.push(ChromeAction::Navigate(url.to_owned()));
+                        }
+                    }
+                },
+            );
+
+            ui.add_space(26.0);
+
+            // Privacy Shield HUD & quick Customize button.
+            ui.horizontal(|ui| {
+                ui.add_space(((hub_rect.width() - 420.0) * 0.5).max(0.0));
+                Frame::new()
+                    .fill(Color32::from_rgb(22, 25, 33))
+                    .stroke(Stroke::new(1.0, accent.gamma_multiply(0.5)))
+                    .corner_radius(CornerRadius::same(8))
+                    .inner_margin(Margin::symmetric(14, 8))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new(format!(
+                                    "Shield Blocked: {}   |   Rules: {}",
+                                    blocker_stats.blocked, blocker_rule_count
+                                ))
+                                .size(12.0)
+                                .color(Color32::from_rgb(205, 214, 230)),
+                            );
+                            ui.add_space(12.0);
+                            if ui
+                                .button(
+                                    RichText::new("Customize Hub")
+                                        .size(12.0)
+                                        .strong()
+                                        .color(accent),
+                                )
+                                .clicked()
+                            {
+                                state.drawer = Some(DrawerTab::Settings);
+                            }
+                        });
+                    });
+            });
+        });
+    });
+}
+
 fn scheme_indicator(url: &str) -> (&'static str, Color32) {
     if url.starts_with("https://") {
-        ("HTTPS", Color32::from_rgb(104, 211, 145))
+        ("HTTPS", Color32::from_rgb(76, 175, 125))
     } else if url.starts_with("http://") {
-        ("HTTP", Color32::from_rgb(246, 173, 85))
+        ("HTTP", Color32::from_rgb(229, 160, 59))
     } else if url.starts_with("about:") {
-        ("ABOUT", Color32::from_rgb(144, 205, 244))
+        ("HOME", Color32::from_rgb(217, 98, 43))
     } else {
-        ("URL", Color32::from_rgb(160, 168, 182))
+        ("URL", Color32::from_rgb(175, 170, 168))
     }
 }
 
