@@ -15,13 +15,16 @@ use egui::{
 use rustyer_blocker::BlockerStats;
 use rustyer_config::{SearchEngine, Settings};
 use rustyer_engine::{TabInfo, ViewportBlitCallback};
-use rustyer_storage::{Bookmark, HistoryEntry};
+use rustyer_storage::{Bookmark, DownloadRecord, DownloadStatus, HistoryEntry};
+
+use crate::downloads::format_bytes;
 
 /// Which page of the right-hand browser drawer is currently visible.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DrawerTab {
     History,
     Bookmarks,
+    Downloads,
     Settings,
 }
 
@@ -29,18 +32,26 @@ pub enum DrawerTab {
 #[derive(Debug, Clone)]
 pub enum ChromeAction {
     Navigate(String),
+    OpenInNewTab(String),
     GoBack,
     GoForward,
     Reload,
     Stop,
     NewTab,
     SwitchTab(usize),
+    DuplicateTab(usize),
     CloseTab(usize),
+    CloseOtherTabs(usize),
+    FindInPage { query: String, forward: bool },
     ToggleBookmark,
     RemoveBookmark(String),
     RequestBookmarks,
     RequestHistory,
     ClearHistory,
+    StartDownload(String),
+    CancelDownload(String),
+    RequestDownloads,
+    ClearCompletedDownloads,
     ToggleAdblock(bool),
     AllowCurrentSite,
     SaveSettings(Settings),
@@ -52,12 +63,18 @@ pub struct ChromeState {
     pub address_text: String,
     pub focus_address_bar: bool,
     pub address_error: Option<String>,
+    pub find_bar_open: bool,
+    pub focus_find_bar: bool,
+    pub find_query: String,
     pub drawer: Option<DrawerTab>,
     pub blocker_popover_open: bool,
     pub history: Vec<HistoryEntry>,
     pub history_filter: String,
     pub bookmarks: Vec<Bookmark>,
     pub bookmark_filter: String,
+    pub downloads: Vec<DownloadRecord>,
+    pub download_url_input: String,
+    pub download_error: Option<String>,
     pub settings_draft: Settings,
     /// Last computed web content viewport rect in logical points.
     pub viewport_rect_points: egui::Rect,
@@ -75,12 +92,18 @@ impl ChromeState {
             address_text: initial_url,
             focus_address_bar: false,
             address_error: None,
+            find_bar_open: false,
+            focus_find_bar: false,
+            find_query: String::new(),
             drawer: None,
             blocker_popover_open: false,
             history: Vec::new(),
             history_filter: String::new(),
             bookmarks: Vec::new(),
             bookmark_filter: String::new(),
+            downloads: Vec::new(),
+            download_url_input: String::new(),
+            download_error: None,
             settings_draft: settings,
             viewport_rect_points: egui::Rect::NOTHING,
             pointer_over_chrome: false,
@@ -106,6 +129,7 @@ impl ChromeState {
             match tab {
                 DrawerTab::History => actions.push(ChromeAction::RequestHistory),
                 DrawerTab::Bookmarks => actions.push(ChromeAction::RequestBookmarks),
+                DrawerTab::Downloads => actions.push(ChromeAction::RequestDownloads),
                 DrawerTab::Settings => {}
             }
         }
@@ -230,7 +254,36 @@ pub fn render(
                                                 actions.push(ChromeAction::SwitchTab(idx));
                                             }
                                             let resp = resp.on_hover_text(&tab.title);
-                                            let _ = resp;
+                                            resp.context_menu(|ui| {
+                                                if ui.button("Reload").clicked() {
+                                                    actions.push(ChromeAction::SwitchTab(idx));
+                                                    actions.push(ChromeAction::Reload);
+                                                    ui.close();
+                                                }
+                                                if ui.button("Duplicate tab").clicked() {
+                                                    actions.push(ChromeAction::DuplicateTab(idx));
+                                                    ui.close();
+                                                }
+                                                if !tab.url.is_empty()
+                                                    && ui.button("Copy URL").clicked()
+                                                {
+                                                    ui.ctx().copy_text(tab.url.clone());
+                                                    ui.close();
+                                                }
+                                                if tab_count > 1 {
+                                                    ui.separator();
+                                                    if ui.button("Close tab").clicked() {
+                                                        actions.push(ChromeAction::CloseTab(idx));
+                                                        ui.close();
+                                                    }
+                                                    if ui.button("Close other tabs").clicked() {
+                                                        actions.push(ChromeAction::CloseOtherTabs(
+                                                            idx,
+                                                        ));
+                                                        ui.close();
+                                                    }
+                                                }
+                                            });
 
                                             if tab_count > 1 {
                                                 let close_btn = ui.add(
@@ -429,11 +482,70 @@ pub fn render(
             });
     }
 
-    // --- Right-hand drawer (History / Bookmarks / Settings) ---
+    // --- Optional find-in-page bar (Ctrl+F) ---
+    if state.find_bar_open {
+        egui::Panel::top("rustyer_find_bar")
+            .exact_size(34.0)
+            .frame(
+                Frame::new()
+                    .fill(Color32::from_rgb(32, 35, 42))
+                    .inner_margin(Margin::symmetric(10, 4))
+                    .stroke(Stroke::new(1.0, Color32::from_rgb(48, 53, 64))),
+            )
+            .show(root_ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Find:").size(12.0));
+                    let find_id = egui::Id::unique("rustyer_find_input");
+                    let resp = ui.add(
+                        egui::TextEdit::singleline(&mut state.find_query)
+                            .id(find_id)
+                            .hint_text("Search page…")
+                            .desired_width(220.0),
+                    );
+                    if state.focus_find_bar {
+                        resp.request_focus();
+                        state.focus_find_bar = false;
+                    }
+                    let shift = ui.input(|i| i.modifiers.shift);
+                    if (resp.has_focus() || resp.lost_focus())
+                        && ui.input(|i| i.key_pressed(egui::Key::Enter))
+                    {
+                        actions.push(ChromeAction::FindInPage {
+                            query: state.find_query.clone(),
+                            forward: !shift,
+                        });
+                        resp.request_focus();
+                    }
+                    if ui
+                        .small_button("▲")
+                        .on_hover_text("Previous (Shift+Enter)")
+                        .clicked()
+                    {
+                        actions.push(ChromeAction::FindInPage {
+                            query: state.find_query.clone(),
+                            forward: false,
+                        });
+                    }
+                    if ui.small_button("▼").on_hover_text("Next (Enter)").clicked() {
+                        actions.push(ChromeAction::FindInPage {
+                            query: state.find_query.clone(),
+                            forward: true,
+                        });
+                    }
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if ui.small_button("×").on_hover_text("Close (Esc)").clicked() {
+                            state.find_bar_open = false;
+                        }
+                    });
+                });
+            });
+    }
+
+    // --- Right-hand drawer (History / Bookmarks / Downloads / Settings) ---
     if let Some(active_drawer) = state.drawer {
         egui::Panel::right("rustyer_drawer")
-            .default_size(320.0)
-            .size_range(260.0..=480.0)
+            .default_size(340.0)
+            .size_range(280.0..=500.0)
             .frame(
                 Frame::new()
                     .fill(Color32::from_rgb(26, 28, 34))
@@ -457,6 +569,13 @@ pub fn render(
                         actions.push(ChromeAction::RequestBookmarks);
                     }
                     if ui
+                        .selectable_label(active_drawer == DrawerTab::Downloads, "Downloads")
+                        .clicked()
+                    {
+                        state.drawer = Some(DrawerTab::Downloads);
+                        actions.push(ChromeAction::RequestDownloads);
+                    }
+                    if ui
                         .selectable_label(active_drawer == DrawerTab::Settings, "Settings")
                         .clicked()
                     {
@@ -474,6 +593,9 @@ pub fn render(
                     DrawerTab::History => render_history_drawer(ui, state, &mut actions),
                     DrawerTab::Bookmarks => {
                         render_bookmarks_drawer(ui, state, snapshot.active_url, &mut actions);
+                    }
+                    DrawerTab::Downloads => {
+                        render_downloads_drawer(ui, state, snapshot.active_url, &mut actions);
                     }
                     DrawerTab::Settings => {
                         render_settings_drawer(ui, state, &snapshot, &mut actions);
@@ -591,6 +713,16 @@ fn render_history_drawer(
                 if resp.clicked() {
                     actions.push(ChromeAction::Navigate(entry.url.clone()));
                 }
+                resp.context_menu(|ui| {
+                    if ui.button("Open in new tab").clicked() {
+                        actions.push(ChromeAction::OpenInNewTab(entry.url.clone()));
+                        ui.close();
+                    }
+                    if ui.button("Copy URL").clicked() {
+                        ui.ctx().copy_text(entry.url.clone());
+                        ui.close();
+                    }
+                });
                 ui.label(
                     RichText::new(truncate_label(&entry.url, 42))
                         .size(10.5)
@@ -645,17 +777,31 @@ fn render_bookmarks_drawer(
                     } else {
                         &bm.title
                     };
-                    if ui
+                    let resp = ui
                         .add(
                             egui::Button::new(truncate_label(title, 30))
                                 .frame(false)
                                 .truncate(),
                         )
-                        .on_hover_text(&bm.url)
-                        .clicked()
-                    {
+                        .on_hover_text(&bm.url);
+                    if resp.clicked() {
                         actions.push(ChromeAction::Navigate(bm.url.clone()));
                     }
+                    resp.context_menu(|ui| {
+                        if ui.button("Open in new tab").clicked() {
+                            actions.push(ChromeAction::OpenInNewTab(bm.url.clone()));
+                            ui.close();
+                        }
+                        if ui.button("Copy URL").clicked() {
+                            ui.ctx().copy_text(bm.url.clone());
+                            ui.close();
+                        }
+                        ui.separator();
+                        if ui.button("Remove bookmark").clicked() {
+                            actions.push(ChromeAction::RemoveBookmark(bm.url.clone()));
+                            ui.close();
+                        }
+                    });
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if ui
                             .small_button("×")
@@ -679,6 +825,116 @@ fn render_bookmarks_drawer(
                         .italics()
                         .color(Color32::from_rgb(145, 154, 168)),
                 );
+            }
+        });
+}
+
+fn render_downloads_drawer(
+    ui: &mut egui::Ui,
+    state: &mut ChromeState,
+    active_url: &str,
+    actions: &mut Vec<ChromeAction>,
+) {
+    ui.horizontal(|ui| {
+        ui.add(
+            egui::TextEdit::singleline(&mut state.download_url_input)
+                .hint_text("https://example.com/file.zip")
+                .desired_width(ui.available_width() - 56.0),
+        );
+        if ui.small_button("Get").clicked() && !state.download_url_input.trim().is_empty() {
+            actions.push(ChromeAction::StartDownload(
+                state.download_url_input.trim().to_owned(),
+            ));
+            state.download_url_input.clear();
+        }
+    });
+    ui.horizontal(|ui| {
+        if !active_url.is_empty()
+            && (active_url.starts_with("http://") || active_url.starts_with("https://"))
+            && ui.small_button("Save current page").clicked()
+        {
+            actions.push(ChromeAction::StartDownload(active_url.to_owned()));
+        }
+        if ui.small_button("Clear finished").clicked() {
+            actions.push(ChromeAction::ClearCompletedDownloads);
+        }
+    });
+    if let Some(err) = state.download_error.clone() {
+        ui.label(
+            RichText::new(err)
+                .size(11.0)
+                .color(Color32::from_rgb(255, 180, 180)),
+        );
+    }
+    ui.add_space(6.0);
+
+    ScrollArea::vertical()
+        .id_salt("downloads_list")
+        .show(ui, |ui| {
+            if state.downloads.is_empty() {
+                ui.label(
+                    RichText::new("No downloads yet.")
+                        .italics()
+                        .color(Color32::from_rgb(145, 154, 168)),
+                );
+                return;
+            }
+            for item in &state.downloads {
+                let file_name = item
+                    .target_path
+                    .rsplit(['/', '\\'])
+                    .next()
+                    .unwrap_or(&item.target_path);
+                ui.group(|ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(truncate_label(file_name, 26)).strong())
+                            .on_hover_text(&item.target_path);
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if item.status == DownloadStatus::InProgress
+                                && ui.small_button("Cancel").clicked()
+                            {
+                                actions
+                                    .push(ChromeAction::CancelDownload(item.target_path.clone()));
+                            }
+                        });
+                    });
+                    let (status_label, status_color) = match item.status {
+                        DownloadStatus::InProgress => {
+                            ("Downloading", Color32::from_rgb(144, 205, 244))
+                        }
+                        DownloadStatus::Completed => {
+                            ("Completed", Color32::from_rgb(104, 211, 145))
+                        }
+                        DownloadStatus::Failed => ("Failed", Color32::from_rgb(252, 129, 129)),
+                        DownloadStatus::Cancelled => {
+                            ("Cancelled", Color32::from_rgb(160, 168, 182))
+                        }
+                    };
+                    let size_text = match item.total_bytes {
+                        Some(total) => format!(
+                            "{} / {}",
+                            format_bytes(item.received_bytes),
+                            format_bytes(total)
+                        ),
+                        None => format_bytes(item.received_bytes),
+                    };
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(status_label).size(11.0).color(status_color));
+                        ui.label(
+                            RichText::new(size_text)
+                                .size(11.0)
+                                .color(Color32::from_rgb(160, 168, 182)),
+                        );
+                    });
+                    if item.status == DownloadStatus::InProgress
+                        && let Some(total) = item.total_bytes
+                        && total > 0
+                    {
+                        let progress = (item.received_bytes as f32 / total as f32).clamp(0.0, 1.0);
+                        ui.add(egui::ProgressBar::new(progress).desired_height(4.0));
+                    }
+                });
+                ui.add_space(4.0);
             }
         });
 }
@@ -728,10 +984,14 @@ fn render_settings_drawer(
             );
             ui.add_space(8.0);
 
-            ui.label(RichText::new("Privacy & Blocking").strong());
+            ui.label(RichText::new("Privacy & Session").strong());
             ui.checkbox(
                 &mut state.settings_draft.adblock_enabled,
                 "Enable ad & tracker blocker",
+            );
+            ui.checkbox(
+                &mut state.settings_draft.restore_session,
+                "Restore previous session on launch",
             );
             ui.checkbox(
                 &mut state.settings_draft.private_mode_default,

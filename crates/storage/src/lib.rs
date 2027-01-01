@@ -12,6 +12,7 @@ use std::thread::{self, JoinHandle};
 
 use rusqlite::{Connection, OptionalExtension, params};
 use rustyer_config::Settings;
+use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use tracing::warn;
 
@@ -42,6 +43,53 @@ pub struct Bookmark {
     pub created_at_unix_ms: i64,
 }
 
+/// Status of a file download persisted in storage.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DownloadStatus {
+    InProgress,
+    Completed,
+    Failed,
+    Cancelled,
+}
+
+impl DownloadStatus {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::InProgress => "in_progress",
+            Self::Completed => "completed",
+            Self::Failed => "failed",
+            Self::Cancelled => "cancelled",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Self {
+        match raw {
+            "completed" => Self::Completed,
+            "failed" => Self::Failed,
+            "cancelled" => Self::Cancelled,
+            _ => Self::InProgress,
+        }
+    }
+}
+
+/// A persisted download history record.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DownloadRecord {
+    pub url: String,
+    pub target_path: String,
+    pub total_bytes: Option<u64>,
+    pub received_bytes: u64,
+    pub status: DownloadStatus,
+    pub created_at_unix_ms: i64,
+}
+
+/// Persisted open-tab session used for session restore.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionState {
+    pub tabs: Vec<String>,
+    pub active_index: usize,
+}
+
 /// Abstraction over persistent (SQLite) and ephemeral (Private mode) storage.
 pub trait StorageBackend: Send {
     fn record_history(&mut self, entry: HistoryEntry) -> Result<(), StorageError>;
@@ -53,8 +101,15 @@ pub trait StorageBackend: Send {
     fn remove_bookmark(&mut self, url: &str) -> Result<(), StorageError>;
     fn list_bookmarks(&self) -> Result<Vec<Bookmark>, StorageError>;
 
+    fn upsert_download(&mut self, record: DownloadRecord) -> Result<(), StorageError>;
+    fn list_downloads(&self, limit: usize) -> Result<Vec<DownloadRecord>, StorageError>;
+    fn clear_completed_downloads(&mut self) -> Result<(), StorageError>;
+
     fn load_settings(&self) -> Result<Settings, StorageError>;
     fn save_settings(&mut self, settings: &Settings) -> Result<(), StorageError>;
+
+    fn load_session(&self) -> Result<Option<SessionState>, StorageError>;
+    fn save_session(&mut self, session: &SessionState) -> Result<(), StorageError>;
 }
 
 /// SQLite-backed storage for history, bookmarks, settings, and download records.
@@ -200,6 +255,71 @@ impl StorageBackend for SqliteStorage {
         Ok(out)
     }
 
+    fn upsert_download(&mut self, record: DownloadRecord) -> Result<(), StorageError> {
+        let updated = self.conn.execute(
+            "UPDATE downloads
+             SET total_bytes = ?1, received_bytes = ?2, status = ?3
+             WHERE url = ?4 AND target_path = ?5",
+            params![
+                record.total_bytes.map(|b| b as i64),
+                record.received_bytes as i64,
+                record.status.as_str(),
+                record.url,
+                record.target_path,
+            ],
+        )?;
+        if updated == 0 {
+            self.conn.execute(
+                "INSERT INTO downloads (url, target_path, total_bytes, received_bytes, status, created_at_unix_ms)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![
+                    record.url,
+                    record.target_path,
+                    record.total_bytes.map(|b| b as i64),
+                    record.received_bytes as i64,
+                    record.status.as_str(),
+                    record.created_at_unix_ms,
+                ],
+            )?;
+        }
+        Ok(())
+    }
+
+    fn list_downloads(&self, limit: usize) -> Result<Vec<DownloadRecord>, StorageError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT url, target_path, total_bytes, received_bytes, status, created_at_unix_ms
+             FROM downloads
+             ORDER BY created_at_unix_ms DESC, id DESC
+             LIMIT ?1",
+        )?;
+        let rows = stmt.query_map(params![limit as i64], |row| {
+            let total: Option<i64> = row.get(2)?;
+            let received: i64 = row.get(3)?;
+            let status_raw: String = row.get(4)?;
+            Ok(DownloadRecord {
+                url: row.get(0)?,
+                target_path: row.get(1)?,
+                total_bytes: total.and_then(|v| u64::try_from(v).ok()),
+                received_bytes: u64::try_from(received).unwrap_or(0),
+                status: DownloadStatus::parse(&status_raw),
+                created_at_unix_ms: row.get(5)?,
+            })
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
+    }
+
+    fn clear_completed_downloads(&mut self) -> Result<(), StorageError> {
+        self.conn.execute(
+            "DELETE FROM downloads WHERE status != ?1",
+            params![DownloadStatus::InProgress.as_str()],
+        )?;
+        Ok(())
+    }
+
     fn load_settings(&self) -> Result<Settings, StorageError> {
         let raw: Option<String> = self
             .conn
@@ -225,6 +345,32 @@ impl StorageBackend for SqliteStorage {
         )?;
         Ok(())
     }
+
+    fn load_session(&self) -> Result<Option<SessionState>, StorageError> {
+        let raw: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT value_json FROM settings WHERE key = 'session'",
+                [],
+                |row| row.get(0),
+            )
+            .optional()?;
+        match raw {
+            Some(json) => Ok(Some(serde_json::from_str(&json)?)),
+            None => Ok(None),
+        }
+    }
+
+    fn save_session(&mut self, session: &SessionState) -> Result<(), StorageError> {
+        let json = serde_json::to_string(session)?;
+        self.conn.execute(
+            "INSERT INTO settings (key, value_json)
+             VALUES ('session', ?1)
+             ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json",
+            params![json],
+        )?;
+        Ok(())
+    }
 }
 
 /// Ephemeral in-memory backend that never writes to disk.
@@ -232,7 +378,9 @@ impl StorageBackend for SqliteStorage {
 pub struct InMemoryStorage {
     history: Vec<HistoryEntry>,
     bookmarks: Vec<Bookmark>,
+    downloads: Vec<DownloadRecord>,
     settings: Settings,
+    session: Option<SessionState>,
 }
 
 impl InMemoryStorage {
@@ -278,12 +426,46 @@ impl StorageBackend for InMemoryStorage {
         Ok(self.bookmarks.clone())
     }
 
+    fn upsert_download(&mut self, record: DownloadRecord) -> Result<(), StorageError> {
+        if let Some(existing) = self
+            .downloads
+            .iter_mut()
+            .find(|d| d.url == record.url && d.target_path == record.target_path)
+        {
+            existing.total_bytes = record.total_bytes;
+            existing.received_bytes = record.received_bytes;
+            existing.status = record.status;
+        } else {
+            self.downloads.push(record);
+        }
+        Ok(())
+    }
+
+    fn list_downloads(&self, limit: usize) -> Result<Vec<DownloadRecord>, StorageError> {
+        Ok(self.downloads.iter().rev().take(limit).cloned().collect())
+    }
+
+    fn clear_completed_downloads(&mut self) -> Result<(), StorageError> {
+        self.downloads
+            .retain(|d| d.status == DownloadStatus::InProgress);
+        Ok(())
+    }
+
     fn load_settings(&self) -> Result<Settings, StorageError> {
         Ok(self.settings.clone())
     }
 
     fn save_settings(&mut self, settings: &Settings) -> Result<(), StorageError> {
         self.settings = settings.clone();
+        Ok(())
+    }
+
+    fn load_session(&self) -> Result<Option<SessionState>, StorageError> {
+        Ok(self.session.clone())
+    }
+
+    fn save_session(&mut self, session: &SessionState) -> Result<(), StorageError> {
+        self.session = Some(session.clone());
         Ok(())
     }
 }
@@ -293,6 +475,7 @@ impl StorageBackend for InMemoryStorage {
 pub enum StorageResponse {
     History(Vec<HistoryEntry>),
     Bookmarks(Vec<Bookmark>),
+    Downloads(Vec<DownloadRecord>),
 }
 
 enum StorageCommand {
@@ -303,7 +486,11 @@ enum StorageCommand {
     AddBookmark(Bookmark),
     RemoveBookmark(String),
     ListBookmarks,
+    UpsertDownload(DownloadRecord),
+    ListDownloads { limit: usize },
+    ClearCompletedDownloads,
     SaveSettings(Settings),
+    SaveSession(SessionState),
     Shutdown,
 }
 
@@ -341,7 +528,17 @@ impl StorageWorker {
                                 let _ = resp_tx.send(StorageResponse::Bookmarks(bookmarks));
                             })
                         }
+                        StorageCommand::UpsertDownload(record) => backend.upsert_download(record),
+                        StorageCommand::ListDownloads { limit } => {
+                            backend.list_downloads(limit).map(|downloads| {
+                                let _ = resp_tx.send(StorageResponse::Downloads(downloads));
+                            })
+                        }
+                        StorageCommand::ClearCompletedDownloads => {
+                            backend.clear_completed_downloads()
+                        }
                         StorageCommand::SaveSettings(settings) => backend.save_settings(&settings),
+                        StorageCommand::SaveSession(session) => backend.save_session(&session),
                         StorageCommand::Shutdown => break,
                     };
                     if let Err(err) = result {
@@ -387,8 +584,24 @@ impl StorageWorker {
         let _ = self.tx.send(StorageCommand::ListBookmarks);
     }
 
+    pub fn upsert_download(&self, record: DownloadRecord) {
+        let _ = self.tx.send(StorageCommand::UpsertDownload(record));
+    }
+
+    pub fn request_downloads(&self, limit: usize) {
+        let _ = self.tx.send(StorageCommand::ListDownloads { limit });
+    }
+
+    pub fn clear_completed_downloads(&self) {
+        let _ = self.tx.send(StorageCommand::ClearCompletedDownloads);
+    }
+
     pub fn save_settings(&self, settings: Settings) {
         let _ = self.tx.send(StorageCommand::SaveSettings(settings));
+    }
+
+    pub fn save_session(&self, session: SessionState) {
+        let _ = self.tx.send(StorageCommand::SaveSession(session));
     }
 
     /// Drains all completed storage responses without blocking the UI thread.
@@ -540,11 +753,21 @@ mod tests {
             title: "Servo".to_owned(),
             created_at_unix_ms: 2,
         });
+        worker.upsert_download(DownloadRecord {
+            url: "https://example.com/file.zip".to_owned(),
+            target_path: "/tmp/file.zip".to_owned(),
+            total_bytes: Some(1024),
+            received_bytes: 512,
+            status: DownloadStatus::InProgress,
+            created_at_unix_ms: 3,
+        });
         worker.request_history(10);
         worker.request_bookmarks();
+        worker.request_downloads(10);
 
         let mut got_history = false;
         let mut got_bookmarks = false;
+        let mut got_downloads = false;
         for _ in 0..50 {
             for resp in worker.poll_responses() {
                 match resp {
@@ -558,18 +781,73 @@ mod tests {
                         assert_eq!(items[0].url, "https://servo.org");
                         got_bookmarks = true;
                     }
+                    StorageResponse::Downloads(items) => {
+                        assert_eq!(items.len(), 1);
+                        assert_eq!(items[0].received_bytes, 512);
+                        got_downloads = true;
+                    }
                 }
             }
-            if got_history && got_bookmarks {
+            if got_history && got_bookmarks && got_downloads {
                 break;
             }
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
         assert!(got_history);
         assert!(got_bookmarks);
+        assert!(got_downloads);
 
         worker.remove_bookmark("https://servo.org".to_owned());
         worker.clear_history();
         drop(worker);
+    }
+
+    #[test]
+    fn sqlite_downloads_upsert_and_clear() {
+        let mut store = SqliteStorage::open_in_memory().unwrap();
+        store
+            .upsert_download(DownloadRecord {
+                url: "https://example.com/a.tar".to_owned(),
+                target_path: "/tmp/a.tar".to_owned(),
+                total_bytes: Some(100),
+                received_bytes: 50,
+                status: DownloadStatus::InProgress,
+                created_at_unix_ms: 10,
+            })
+            .unwrap();
+        store
+            .upsert_download(DownloadRecord {
+                url: "https://example.com/a.tar".to_owned(),
+                target_path: "/tmp/a.tar".to_owned(),
+                total_bytes: Some(100),
+                received_bytes: 100,
+                status: DownloadStatus::Completed,
+                created_at_unix_ms: 10,
+            })
+            .unwrap();
+
+        let rows = store.list_downloads(10).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].status, DownloadStatus::Completed);
+        assert_eq!(rows[0].received_bytes, 100);
+
+        store.clear_completed_downloads().unwrap();
+        assert!(store.list_downloads(10).unwrap().is_empty());
+    }
+
+    #[test]
+    fn sqlite_session_roundtrip() {
+        let mut store = SqliteStorage::open_in_memory().unwrap();
+        assert_eq!(store.load_session().unwrap(), None);
+
+        let session = SessionState {
+            tabs: vec![
+                "https://example.com/".to_owned(),
+                "https://servo.org/".to_owned(),
+            ],
+            active_index: 1,
+        };
+        store.save_session(&session).unwrap();
+        assert_eq!(store.load_session().unwrap(), Some(session));
     }
 }

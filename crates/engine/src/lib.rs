@@ -437,6 +437,38 @@ impl Engine {
         self.close_tab(idx)
     }
 
+    /// Closes every tab except `keep_index` and activates the kept tab.
+    pub fn close_other_tabs(&self, keep_index: usize) {
+        let mut views = self.tabs.webviews.borrow_mut();
+        if views.len() <= 1 || keep_index >= views.len() {
+            return;
+        }
+        let kept = views.remove(keep_index);
+        views.clear();
+        views.push(kept);
+        drop(views);
+        self.tabs.active_index.set(usize::MAX);
+        self.tabs.activate(0);
+    }
+
+    /// Duplicates the tab at `index` into a new active tab.
+    pub fn duplicate_tab(&self, index: usize) {
+        let url = self.tabs.webviews.borrow().get(index).and_then(|w| w.url());
+        if let Some(url) = url {
+            self.new_tab(url);
+        }
+    }
+
+    /// Returns the URL string of every open tab (used for session restore).
+    pub fn tab_urls(&self) -> Vec<String> {
+        self.tabs
+            .webviews
+            .borrow()
+            .iter()
+            .filter_map(|w| w.url().map(|u| u.to_string()))
+            .collect()
+    }
+
     /// Switches to the next open tab (wrapping around).
     pub fn next_tab(&self) {
         let len = self.tabs.webviews.borrow().len();
@@ -645,6 +677,24 @@ impl Engine {
     pub fn stop(&self) {
         if let Some(webview) = self.tabs.active() {
             webview.evaluate_javascript("window.stop()", |_| {});
+        }
+    }
+
+    /// Best-effort find-in-page search for the active WebView.
+    ///
+    /// `servo 0.6.0` does not expose a native find API, so this safely serializes
+    /// `query` with `serde_json` and invokes `window.find(query, false, !forward, true)`.
+    pub fn find_in_page(&self, query: &str, forward: bool) {
+        let trimmed = query.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        if let Some(webview) = self.tabs.active()
+            && let Ok(escaped) = serde_json::to_string(trimmed)
+        {
+            let backwards = if forward { "false" } else { "true" };
+            let script = format!("window.find({escaped}, false, {backwards}, true)");
+            webview.evaluate_javascript(script, |_| {});
         }
     }
 

@@ -1,20 +1,25 @@
-//! Rustyer desktop web browser (Stage 2: egui chrome + offscreen Servo viewport).
+//! Rustyer desktop web browser (Stage 3: daily essentials — downloads, find-in-page, session restore, context menus).
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod chrome;
+mod downloads;
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::Result;
 use chrome::{ChromeAction, ChromeSnapshot, ChromeState, DrawerTab};
-use rustyer_config::{Settings, default_data_dir, default_db_path, parse_address_input};
+use downloads::DownloadManager;
+use rustyer_config::{
+    Settings, default_data_dir, default_db_path, default_downloads_dir, parse_address_input,
+};
 use rustyer_engine::{Engine, EngineHost};
 use rustyer_storage::{
-    Bookmark, HistoryEntry, InMemoryStorage, SqliteStorage, StorageBackend, StorageResponse,
-    StorageWorker,
+    Bookmark, DownloadStatus, HistoryEntry, InMemoryStorage, SessionState, SqliteStorage,
+    StorageBackend, StorageResponse, StorageWorker,
 };
 use tracing::{info, warn};
 use url::Url;
@@ -88,6 +93,7 @@ struct RunningState {
     egui_state: egui_winit::State,
     egui_painter: egui_glow::Painter,
     chrome: ChromeState,
+    downloads: DownloadManager,
     homepage: Url,
     settings: Settings,
     storage: Rc<StorageWorker>,
@@ -102,12 +108,44 @@ impl RunningState {
             match resp {
                 StorageResponse::History(entries) => self.chrome.history = entries,
                 StorageResponse::Bookmarks(bookmarks) => self.chrome.bookmarks = bookmarks,
+                StorageResponse::Downloads(items) => self.chrome.downloads = items,
+            }
+        }
+        for ev in self.downloads.poll_events() {
+            if let Some(err) = ev.error {
+                self.chrome.download_error = Some(err);
+            }
+            if let Some(existing) = self
+                .chrome
+                .downloads
+                .iter_mut()
+                .find(|d| d.target_path == ev.record.target_path)
+            {
+                *existing = ev.record.clone();
+            } else {
+                self.chrome.downloads.insert(0, ev.record.clone());
+            }
+            if !self.private_mode {
+                self.storage.upsert_download(ev.record);
             }
         }
         if let Some(url) = self.host.pending_address_sync.borrow_mut().take()
             && !self.chrome.wants_keyboard
         {
             self.chrome.set_address(&url);
+        }
+    }
+
+    fn persist_session(&self) {
+        if self.private_mode || !self.settings.restore_session {
+            return;
+        }
+        let tabs = self.engine.tab_urls();
+        if !tabs.is_empty() {
+            self.storage.save_session(SessionState {
+                tabs,
+                active_index: self.engine.active_tab_index(),
+            });
         }
     }
 
@@ -153,6 +191,19 @@ impl RunningState {
                         Ok(url) => {
                             self.chrome.set_address(url.as_str());
                             self.engine.load(url);
+                            self.persist_session();
+                        }
+                        Err(err) => {
+                            self.chrome.address_error = Some(err.to_string());
+                        }
+                    }
+                }
+                ChromeAction::OpenInNewTab(raw) => {
+                    match parse_address_input(&raw, &self.settings.search_engine) {
+                        Ok(url) => {
+                            self.engine.new_tab(url);
+                            self.sync_active_tab_chrome();
+                            self.persist_session();
                         }
                         Err(err) => {
                             self.chrome.address_error = Some(err.to_string());
@@ -174,15 +225,31 @@ impl RunningState {
                 ChromeAction::NewTab => {
                     self.engine.new_tab(self.homepage.clone());
                     self.sync_active_tab_chrome();
+                    self.persist_session();
                 }
                 ChromeAction::SwitchTab(idx) => {
                     self.engine.switch_to_tab(idx);
                     self.sync_active_tab_chrome();
+                    self.persist_session();
+                }
+                ChromeAction::DuplicateTab(idx) => {
+                    self.engine.duplicate_tab(idx);
+                    self.sync_active_tab_chrome();
+                    self.persist_session();
                 }
                 ChromeAction::CloseTab(idx) => {
                     if self.engine.close_tab(idx) {
                         self.sync_active_tab_chrome();
+                        self.persist_session();
                     }
+                }
+                ChromeAction::CloseOtherTabs(idx) => {
+                    self.engine.close_other_tabs(idx);
+                    self.sync_active_tab_chrome();
+                    self.persist_session();
+                }
+                ChromeAction::FindInPage { query, forward } => {
+                    self.engine.find_in_page(&query, forward);
                 }
                 ChromeAction::ToggleBookmark => {
                     if let Some(url) = self.engine.active_url() {
@@ -225,6 +292,42 @@ impl RunningState {
                 ChromeAction::ClearHistory => {
                     self.chrome.history.clear();
                     self.storage.clear_history();
+                }
+                ChromeAction::StartDownload(raw) => {
+                    self.chrome.download_error = None;
+                    match parse_address_input(&raw, &self.settings.search_engine) {
+                        Ok(url) => match self.downloads.start(&url) {
+                            Ok(record) => {
+                                self.chrome.downloads.insert(0, record.clone());
+                                if !self.private_mode {
+                                    self.storage.upsert_download(record);
+                                }
+                                self.chrome.drawer = Some(DrawerTab::Downloads);
+                            }
+                            Err(err) => {
+                                self.chrome.download_error = Some(err);
+                            }
+                        },
+                        Err(err) => {
+                            self.chrome.download_error = Some(err.to_string());
+                        }
+                    }
+                }
+                ChromeAction::CancelDownload(target_path) => {
+                    self.downloads.cancel(&target_path);
+                }
+                ChromeAction::RequestDownloads => {
+                    if !self.private_mode {
+                        self.storage.request_downloads(100);
+                    }
+                }
+                ChromeAction::ClearCompletedDownloads => {
+                    self.chrome
+                        .downloads
+                        .retain(|d| d.status == DownloadStatus::InProgress);
+                    if !self.private_mode {
+                        self.storage.clear_completed_downloads();
+                    }
                 }
                 ChromeAction::ToggleAdblock(enabled) => {
                     self.engine.set_adblock_enabled(enabled);
@@ -334,6 +437,7 @@ impl RunningState {
 
 impl Drop for RunningState {
     fn drop(&mut self) {
+        self.persist_session();
         self.engine.make_current();
         self.egui_painter.destroy();
     }
@@ -342,6 +446,7 @@ impl Drop for RunningState {
 struct InitialState {
     waker: EventLoopProxy<WakerEvent>,
     initial_url: Url,
+    restored_session: Option<SessionState>,
     settings: Settings,
     storage: Rc<StorageWorker>,
     private_mode: bool,
@@ -358,6 +463,7 @@ impl ApplicationHandler<WakerEvent> for AppState {
             let InitialState {
                 waker,
                 initial_url,
+                restored_session,
                 settings,
                 storage,
                 private_mode,
@@ -423,6 +529,21 @@ impl ApplicationHandler<WakerEvent> for AppState {
                 }
             };
 
+            // Restore additional tabs from previous session when enabled.
+            if let Some(session) = restored_session
+                && session.tabs.len() > 1
+            {
+                for raw in session.tabs.iter().skip(1) {
+                    if let Ok(url) = parse_address_input(raw, &settings.search_engine) {
+                        engine.new_tab(url);
+                    }
+                }
+                let target = session
+                    .active_index
+                    .min(engine.tab_count().saturating_sub(1));
+                engine.switch_to_tab(target);
+            }
+
             let egui_ctx = egui::Context::default();
             chrome::apply_theme(&egui_ctx);
             let egui_state = egui_winit::State::new(
@@ -443,16 +564,32 @@ impl ApplicationHandler<WakerEvent> for AppState {
                 }
             };
 
-            // Preload bookmarks asynchronously so the star icon reflects saved state.
-            storage.request_bookmarks();
+            let wake_proxy = waker.clone();
+            let downloads = DownloadManager::new(
+                default_downloads_dir(),
+                Arc::new(move || {
+                    let _ = wake_proxy.send_event(WakerEvent);
+                }),
+            );
 
-            let chrome = ChromeState::new(initial_url.to_string(), settings.clone());
+            // Preload bookmarks and downloads asynchronously.
+            storage.request_bookmarks();
+            if !*private_mode {
+                storage.request_downloads(100);
+            }
+
+            let active_addr = engine
+                .active_url()
+                .map(|u| u.to_string())
+                .unwrap_or_else(|| initial_url.to_string());
+            let chrome = ChromeState::new(active_addr, settings.clone());
             *self = Self::Running(Box::new(RunningState {
                 host,
                 engine,
                 egui_state,
                 egui_painter,
                 chrome,
+                downloads,
                 homepage: initial_url.clone(),
                 settings: settings.clone(),
                 storage: storage.clone(),
@@ -590,6 +727,19 @@ fn handle_shortcut(
                 state.chrome.focus_address_bar = true;
                 return true;
             }
+            Key::Character(c) if c.eq_ignore_ascii_case("f") => {
+                state.chrome.find_bar_open = true;
+                state.chrome.focus_find_bar = true;
+                return true;
+            }
+            Key::Character(c) if c.eq_ignore_ascii_case("j") => {
+                let mut actions = Vec::new();
+                state
+                    .chrome
+                    .toggle_drawer(DrawerTab::Downloads, &mut actions);
+                state.handle_chrome_actions(actions);
+                return true;
+            }
             Key::Character(c) if c.eq_ignore_ascii_case("h") => {
                 let mut actions = Vec::new();
                 state.chrome.toggle_drawer(DrawerTab::History, &mut actions);
@@ -672,7 +822,9 @@ fn handle_shortcut(
             true
         }
         Key::Named(NamedKey::Escape) => {
-            if state.chrome.blocker_popover_open {
+            if state.chrome.find_bar_open {
+                state.chrome.find_bar_open = false;
+            } else if state.chrome.blocker_popover_open {
                 state.chrome.blocker_popover_open = false;
             } else {
                 state.engine.stop();
@@ -683,12 +835,15 @@ fn handle_shortcut(
     }
 }
 
-fn init_storage(private_mode_flag: bool) -> (Settings, Rc<StorageWorker>, bool) {
+fn init_storage(
+    private_mode_flag: bool,
+) -> (Settings, Option<SessionState>, Rc<StorageWorker>, bool) {
     if private_mode_flag {
         info!("Private mode enabled: using ephemeral in-memory storage (zero disk writes)");
         let store = InMemoryStorage::new();
         return (
             Settings::default(),
+            None,
             Rc::new(StorageWorker::spawn(store)),
             true,
         );
@@ -702,6 +857,7 @@ fn init_storage(private_mode_flag: bool) -> (Settings, Rc<StorageWorker>, bool) 
         );
         return (
             Settings::default(),
+            None,
             Rc::new(StorageWorker::spawn(InMemoryStorage::new())),
             false,
         );
@@ -714,16 +870,28 @@ fn init_storage(private_mode_flag: bool) -> (Settings, Rc<StorageWorker>, bool) 
                 info!("Private mode default enabled in settings; using ephemeral storage");
                 return (
                     settings,
+                    None,
                     Rc::new(StorageWorker::spawn(InMemoryStorage::new())),
                     true,
                 );
             }
+            let session = if settings.restore_session {
+                store.load_session().ok().flatten()
+            } else {
+                None
+            };
             info!(
                 ?db_path,
                 adblock = settings.adblock_enabled,
+                restore_session = settings.restore_session,
                 "Opened SQLite storage"
             );
-            (settings, Rc::new(StorageWorker::spawn(store)), false)
+            (
+                settings,
+                session,
+                Rc::new(StorageWorker::spawn(store)),
+                false,
+            )
         }
         Err(err) => {
             warn!(
@@ -733,6 +901,7 @@ fn init_storage(private_mode_flag: bool) -> (Settings, Rc<StorageWorker>, bool) 
             );
             (
                 Settings::default(),
+                None,
                 Rc::new(StorageWorker::spawn(InMemoryStorage::new())),
                 false,
             )
@@ -752,17 +921,27 @@ fn main() -> Result<()> {
 
     rustyer_engine::init_crypto()?;
 
-    let (settings, storage, private_mode) = init_storage(private_mode_flag);
-    let raw_arg = std::env::args()
-        .skip(1)
-        .find(|a| !a.starts_with("--"))
-        .unwrap_or_else(|| settings.homepage.clone());
+    let (settings, saved_session, storage, private_mode) = init_storage(private_mode_flag);
+    let cli_url = std::env::args().skip(1).find(|a| !a.starts_with("--"));
+    let (raw_arg, restored_session) = match cli_url {
+        Some(arg) => (arg, None),
+        None => {
+            if let Some(session) = saved_session
+                && let Some(first) = session.tabs.first().cloned()
+            {
+                (first, Some(session))
+            } else {
+                (settings.homepage.clone(), None)
+            }
+        }
+    };
     let initial_url = parse_address_input(&raw_arg, &settings.search_engine)?;
 
     let event_loop = EventLoop::<WakerEvent>::with_user_event().build()?;
     let mut app = AppState::Initial(Box::new(InitialState {
         waker: event_loop.create_proxy(),
         initial_url,
+        restored_session,
         settings,
         storage,
         private_mode,

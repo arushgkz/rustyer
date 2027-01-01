@@ -23,6 +23,18 @@ pub fn default_db_path() -> PathBuf {
     default_data_dir().join("rustyer.db")
 }
 
+/// Returns the default directory for downloaded files.
+pub fn default_downloads_dir() -> PathBuf {
+    #[cfg(target_os = "windows")]
+    if let Some(profile) = std::env::var_os("USERPROFILE") {
+        return PathBuf::from(profile).join("Downloads");
+    }
+    if let Some(home) = std::env::var_os("HOME") {
+        return PathBuf::from(home).join("Downloads");
+    }
+    PathBuf::from("downloads")
+}
+
 /// Errors produced when parsing configuration or navigation input.
 #[derive(Debug, Error)]
 pub enum ConfigError {
@@ -92,6 +104,10 @@ impl SearchEngine {
     }
 }
 
+fn default_true() -> bool {
+    true
+}
+
 /// Browser settings persisted to SQLite (never written in Private mode).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Settings {
@@ -99,6 +115,8 @@ pub struct Settings {
     pub search_engine: SearchEngine,
     pub adblock_enabled: bool,
     pub private_mode_default: bool,
+    #[serde(default = "default_true")]
+    pub restore_session: bool,
 }
 
 impl Default for Settings {
@@ -108,6 +126,7 @@ impl Default for Settings {
             search_engine: SearchEngine::default(),
             adblock_enabled: true,
             private_mode_default: false,
+            restore_session: true,
         }
     }
 }

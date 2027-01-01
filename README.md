@@ -111,14 +111,16 @@ cargo run --bin rustyer -- --private https://example.com
 |---|---|
 | `Alt+Left` / `Alt+Right` | Back / Forward (also mouse Back/Forward buttons) |
 | `Ctrl+L` | Focus & select address bar |
+| `Ctrl+F` | Find in page (`Enter` next, `Shift+Enter` previous) |
 | `Ctrl+R` / `F5` | Reload |
-| `Esc` | Close Privacy Shield popover or stop (`window.stop()`) |
+| `Esc` | Close Find bar, Privacy Shield popover, or stop (`window.stop()`) |
 | `Ctrl+T` | New tab |
 | `Ctrl+W` | Close active tab (exits on last tab) |
 | `Ctrl+Tab` / `Ctrl+Shift+Tab` | Next / previous tab |
 | `Ctrl+B` | Toggle bookmark for active tab (ephemeral in Private mode) |
 | `Ctrl+H` | Toggle History drawer |
 | `Ctrl+Shift+B` | Toggle Bookmarks drawer |
+| `Ctrl+J` | Toggle Downloads drawer |
 | `Ctrl+,` | Toggle Settings drawer |
 | `Ctrl+Shift+D` | Toggle ad/tracker blocker (persisted in normal mode) |
 | `Ctrl+=` / `Ctrl+-` / `Ctrl+0` | Zoom in / zoom out / reset zoom |
@@ -136,19 +138,23 @@ cargo test -p rustyer-config -p rustyer-storage -p rustyer-blocker
 
 ## Stage 2 Completed
 
-- **Browser UI chrome (`egui 0.38.1` + `egui_glow 0.38.1`)**:
-  - Visible tab strip with loading spinners, active highlight, close buttons (`×`), new-tab button (`+`), and Private mode badge.
-  - Navigation toolbar with Back/Forward/Reload/Stop buttons, TLS/scheme badge (`HTTPS`/`HTTP`/`ABOUT`), editable address bar with inline error banner, bookmark star, Privacy Shield popover (blocker toggle, stats, rule count, allowlist current site), zoom chip, and drawer toggle.
-  - Right-hand drawer for **History** (filter, refresh, clear, click to navigate), **Bookmarks** (filter, add/remove, click to navigate), and **Settings** (homepage, search engine presets + custom template, blocker toggle, private mode default).
-- **Offscreen GPU viewport composition**: `rustyer-engine` renders tabs into Servo's `OffscreenRenderingContext` and blits the FBO directly into the `egui::CentralPanel` viewport via `egui_glow::CallbackFn` with zero CPU readback and zero chrome occlusion.
-- **Non-blocking storage reads**: `StorageWorker` now supports `request_history`, `request_bookmarks`, `update_history_title`, and `poll_responses()` so drawers stay responsive without blocking the UI thread.
-- **Release console hidden on Windows**: Added `#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]` to `crates/app/src/main.rs`.
-- **Clean workspace hygiene**: Removed unused dependencies (`tracing` from `rustyer-blocker`, `rustyer-config` from `rustyer-engine`), boxed `AppState::Initial`, and verified `cargo fmt`, `cargo clippy --workspace --all-targets -- -D warnings`, and 18/18 unit tests.
+- **Browser UI chrome (`egui 0.38.1` + `egui_glow 0.38.1`)**: Tab strip, navigation toolbar, TLS/scheme badge, editable address bar with inline error banner, bookmark star, Privacy Shield popover, and History/Bookmarks/Settings drawer.
+- **Offscreen GPU viewport composition**: `rustyer-engine` renders tabs into Servo's `OffscreenRenderingContext` and blits the FBO directly into `egui::CentralPanel` via `egui_glow::CallbackFn`.
+- **Non-blocking storage reads**: `StorageWorker` supports `request_history`, `request_bookmarks`, `update_history_title`, and `poll_responses()`.
+- **Release console hidden on Windows**: `#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]`.
 
-## Not Done Yet (Stage 3)
+## Stage 3 Completed
 
-- **Full EasyList/uBO filter rules**: Upgrade `rustyer-blocker` from domain/subdomain rules to `adblock` crate parsing.
-- **Downloads manager**: `servo 0.6.0` has no native download delegate hook on `WebViewDelegate`; needs a background HTTP downloader hooked into navigation interception.
-- **Native `WebView::stop()`**: Unsupported in `servo 0.6.0` (currently invokes `window.stop()`).
+- **Background Downloads Manager (`crates/app/src/downloads.rs`)**: Streaming HTTP(S) downloads via `ureq 3.6.1` (`rustls` verified TLS, zero `tokio` overhead), safe filename sanitization, collision-free naming, per-download cancellation, progress bar, and SQLite persistence in the existing `downloads` table + **Downloads** drawer tab (`Ctrl+J`).
+- **Session Restore**: Saves and restores open tabs and active tab index (stored in SQLite `settings` under `key = 'session'`), configurable in Settings (`restore_session`) and bypassed in `--private` mode.
+- **Find-in-page (`Ctrl+F`)**: Compact top find bar wired to `Engine::find_in_page()` with safe JSON-escaped `window.find()` fallback.
+- **Context Menus**: Right-click menus on tabs (Reload, Duplicate tab, Copy URL, Close tab, Close other tabs) and History/Bookmark entries (Open in new tab, Copy URL, Remove bookmark).
+- **Checks & Tests**: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings` (0 warnings), and **20/20** unit tests passing (`rustyer-blocker`: 5, `rustyer-config`: 7, `rustyer-storage`: 8).
+
+## Not Done Yet (Stage 4+)
+
+- **Full EasyList/uBO filter rules**: Upgrade `rustyer-blocker` from domain/subdomain rules to `adblock` crate parsing + filter-list updates.
 - **Interactive permission prompt UI**: Camera, microphone, location, and notifications are currently denied by default.
+- **Per-site privacy controls & error pages**: Allowlist management, URL tracking-param stripping, cookie/site-data clearing, DNS over HTTPS, and friendly offline/TLS error pages.
+- **Favicons, native file dialogs (`rfd`), packaging & DevTools**: Remaining polish items for Stages 5–7.
 - **Visual/runtime smoke test on Windows 11**: Run `cargo build --bin rustyer --release` on Windows 11 to verify WGL offscreen FBO blitting and `egui_glow` rendering live.
