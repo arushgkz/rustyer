@@ -191,27 +191,54 @@ flowchart LR
 
 ### Future Stages (Planned)
 
-#### Stage 4 — Privacy & Security (Next)
-- **Full EasyList / uBO filter engine**: Upgrade `rustyer-blocker` from domain/subdomain matching to the `adblock` crate with filter-list update support.
-- **Interactive permission prompts**: Replace default-deny handling for camera, microphone, location, and notifications with per-origin Allow / Block / Ask prompts.
-- **Per-site privacy controls**: Manage allowlisted sites, strip known URL tracking parameters, clear cookies/site data per origin or globally, and add DNS over HTTPS (DoH).
-- **Friendly error pages**: Custom internal pages for offline state, TLS verification failures, blocked navigations, and crashed tabs.
+> Stage 4 is intentionally kept **lean** (core privacy & security only). Bigger UX and standout features are placed in **Stage 5+** so each milestone stays focused and shippable.
 
-#### Stage 5 — Polish & Packaging
+#### Stage 4 — Privacy Core (Lean & Focused — Next)
+- **Full EasyList / uBO filter engine**: Upgrade `rustyer-blocker` from domain/subdomain matching to the `adblock` crate with local allowlists.
+- **URL tracking-parameter stripping**: Automatically strip known tracking query params (`utm_*`, `fbclid`, `gclid`, etc.) on navigation.
+- **Interactive permission prompts**: Replace default-deny handling for camera, microphone, location, and notifications with per-origin Ask / Allow / Block prompts.
+- **Friendly error pages**: Plain-language local pages for offline state, TLS failures, and blocked navigations.
+
+#### Stage 5 — Polish, Packaging & Standout UX
 - **Windows 11 live smoke test**: Run `cargo build --bin rustyer --release` on Windows 11 to verify WGL offscreen FBO blitting, `egui_glow` chrome, downloads, session restore, and find-in-page live.
-- **Favicons & native dialogs**: Display site favicons in the tab strip/bookmarks and integrate native open/save file dialogs (`rfd`).
-- **HiDPI, IME & accessibility**: Polish fractional scaling, clipboard/selection edge cases, font rendering, and AccessKit screen-reader support.
-- **Release packaging & automated tests**: App icon, portable/installer Windows build, crash-safe recovery, and tests for chrome actions and download workflows.
+- **One-click "Burn Session" & single-window Private tabs**: Instant wipe of tabs/session/cookies (DuckDuckGo-style) and per-tab ephemeral `InMemoryStorage` (Floorp-style).
+- **Command Palette (`Ctrl+K` / `Ctrl+Shift+P`) & Vertical Tabs**: Fast searchable keyboard overlay (Vivaldi/Arc-style) and optional vertical tab sidebar with pinning (Arc/Zen/Edge-style).
+- **Aggressive Tab Hibernation & local resource stats**: Auto-suspend idle tabs building on `set_throttled(true)` (Opera GX/Edge-style).
+- **Favicons, native dialogs (`rfd`), HiDPI/IME/AccessKit & packaging**: App icon, portable/installer Windows build, crash-safe recovery, and automated chrome/download tests.
 
 #### Stage 6 — Power Features
-- **DevTools integration**: Expose Servo's built-in `servo-devtools` server/panel for DOM, CSS, network, and JS inspection.
-- **Print & PDF export**: Print current page or save to PDF.
-- **User profiles & multi-window**: Separate storage/settings profiles and multiple browser windows.
-- **Encrypted password vault & autofill**: Store credentials securely using the OS keychain (e.g., Windows Credential Manager).
-- **Reader mode & custom themes**: Distraction-free reading view and customizable UI themes.
+- **Multi-Account Containers**: Isolated cookie/storage partitions per tab group (Firefox/Floorp/Zen-style).
+- **Split View & Workspaces / Spaces**: Side-by-side offscreen Servo viewports and workspace grouping (Vivaldi/Arc/Zen-style).
+- **Vim-style keyboard link hints**: Mouse-free link clicking via injected hint labels (qutebrowser/Nyxt-style).
+- **Reader Mode & built-in local Notes**: Distraction-free reading view and SQLite-backed notes panel (Safari/Vivaldi-style).
+- **DevTools, Print/PDF, Profiles & OS Keychain Vault**: Expose `servo-devtools`, PDF export, separate profiles, multi-window, and encrypted credential storage.
 
 #### Stage 7 — Daily-Driver Maturity
-- **Servo upgrade cycles**: Track newer Servo releases inside `rustyer-engine` to gain native `WebView::stop()`, better web compatibility (complex web apps, media, WebRTC), and performance fixes.
-- **Site isolation & sandboxing**: Adopt multi-process isolation and OS sandboxing as upstream Servo supports it.
-- **Performance & memory profiling**: Long-session stability tuning, background tab suspension, and resource monitoring.
-- **Extensions / userscripts & signed auto-updates**: Optional script/extension hooks and verified update delivery.
+- **Anti-fingerprinting modes**: Standardized defaults and optional fingerprint randomization (Brave/Mullvad/Tor-style).
+- **Servo upgrade cycles & hardening**: Track newer Servo releases inside `rustyer-engine` for native `WebView::stop()`, better web compatibility, site isolation/sandboxing, and DNS over HTTPS (DoH).
+- **Extensions / userscripts & signed auto-updates**: Lightweight script hooks and verified update delivery.
+
+---
+
+### Common Browser Problems, Rustyer Solutions & Standout Features
+
+| # | Common Browser Problem | Rustyer Solution | Standout Feature (Inspired By) | Target Stage |
+|---|---|---|---|---|
+| 1 | **Ad & tracker overload / site breakage** | Full EasyList/uBO engine (`adblock` crate) + local allowlists | Built-in Shields with per-site toggle & counter (**Brave**) | **Stage 4** |
+| 2 | **URL tracking parameters (`utm_*`, `fbclid`, `gclid`)** | Strip known tracking query params locally on navigation | Automatic clean URLs (**Brave / Firefox / DuckDuckGo**) | **Stage 4** |
+| 3 | **Intrusive permissions (mic, cam, location, notifs)** | Replace default-deny with per-origin Ask / Allow / Block | Transparent per-site permission chip (**Safari / Firefox**) | **Stage 4** |
+| 4 | **Confusing offline / TLS / blocked errors** | Safe, plain-language local error pages | Zero silent failures or bypassed TLS (**Rustyer**) | **Stage 4** |
+| 5 | **Misleading "Private Mode" & lingering data** | Clear privacy notice + instant session wipe | **One-click "Burn Session" / Fire Button** (**DuckDuckGo**) | **Stage 5** |
+| 6 | **Separate window required for private tabs** | Per-tab ephemeral `InMemoryStorage` flag | **Single-window Private Tabs** (**Floorp**) | **Stage 5** |
+| 7 | **Cluttered UI & slow mouse-heavy navigation** | Fast, searchable keyboard overlay in `egui` | **Command Palette (`Ctrl+K` / `Ctrl+Shift+P`)** (**Vivaldi / Arc**) | **Stage 5** |
+| 8 | **Tab hoarding & unreadable horizontal tab bars** | Optional sidebar layout toggle in `egui` chrome | **Vertical Tabs + Tab Pinning** (**Arc / Zen / Edge**) | **Stage 5** |
+| 9 | **RAM & CPU bloat on idle tabs** | Auto-suspend inactive tabs (builds on `set_throttled(true)`) | **Aggressive Tab Hibernation + Local Resource Stats** (**Opera GX / Edge**) | **Stage 5** |
+| 10 | **Missing everyday desktop polish** | Live Windows 11 smoke test, favicons, `rfd` dialogs, AccessKit, icon/installer | Clean, lightweight, zero-telemetry desktop release (**Min / Helium**) | **Stage 5** |
+| 11 | **Mixing Work / Personal / Shopping logins** | Isolated cookie/storage partitions per tab group | **Multi-Account Containers** (**Firefox / Floorp / Zen**) | **Stage 6** |
+| 12 | **Hard to compare two pages side by side** | Render two offscreen Servo viewports in `egui` | **Split View + Workspaces / Spaces** (**Vivaldi / Arc / Zen**) | **Stage 6** |
+| 13 | **Mouse-only link navigation** | Inject lightweight JS link-hint labels via `evaluate_javascript` | **Vim-style Keyboard Link Hints** (**qutebrowser / Nyxt**) | **Stage 6** |
+| 14 | **Distracting articles & scattered notes** | Clean local reading extractor + SQLite notes panel | **Reader Mode + Built-in Local Notes** (**Safari / Vivaldi**) | **Stage 6** |
+| 15 | **Opaque browser data & cloud lock-in** | Local-first inspector over SQLite + JSON export | **DevTools + Print/PDF + Profiles + OS Keychain Vault** (**Rustyer**) | **Stage 6** |
+| 16 | **Browser fingerprinting** | Standardized defaults first, optional randomization later | **Anti-fingerprinting modes** (**Brave / Mullvad / Tor**) | **Stage 7** |
+| 17 | **Security vs. compatibility trade-offs** | Upstream Servo upgrades inside `rustyer-engine` | **Site Isolation, Sandboxing, Native `WebView::stop()`, DoH** | **Stage 7** |
+| 18 | **Lack of customization / updates** | Lightweight userscript hooks + signed updater | **Extensions / Userscripts + Signed Auto-Updates** (**Orion / Brave**) | **Stage 7** |
