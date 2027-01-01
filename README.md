@@ -136,25 +136,82 @@ cargo test -p rustyer-config -p rustyer-storage -p rustyer-blocker
 
 ---
 
-## Stage 2 Completed
+## Roadmap & Stage Progress
 
-- **Browser UI chrome (`egui 0.38.1` + `egui_glow 0.38.1`)**: Tab strip, navigation toolbar, TLS/scheme badge, editable address bar with inline error banner, bookmark star, Privacy Shield popover, and History/Bookmarks/Settings drawer.
-- **Offscreen GPU viewport composition**: `rustyer-engine` renders tabs into Servo's `OffscreenRenderingContext` and blits the FBO directly into `egui::CentralPanel` via `egui_glow::CallbackFn`.
-- **Non-blocking storage reads**: `StorageWorker` supports `request_history`, `request_bookmarks`, `update_history_title`, and `poll_responses()`.
-- **Release console hidden on Windows**: `#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]`.
+```mermaid
+flowchart LR
+    S1["Stage 1: Core Engine (Done)"] --> S2["Stage 2: UI Chrome (Done)"]
+    S2 --> S3["Stage 3: Daily Essentials (Done)"]
+    S3 --> S4["Stage 4: Privacy & Security"]
+    S4 --> S5["Stage 5: Polish & Packaging"]
+    S5 --> S6["Stage 6: Power Features"]
+    S6 --> S7["Stage 7: Daily-Driver Maturity"]
+```
 
-## Stage 3 Completed
+| Stage | Status | Focus |
+|---|---|---|
+| **1. Core Engine** | Done | Servo embedding, HTTPS/TLS, multi-tab engine, SQLite, basic blocker, Private mode |
+| **2. UI Chrome** | Done | `egui` + `egui_glow` shell, offscreen GPU viewport, async storage queries, release console hiding |
+| **3. Daily Essentials** | Done | Background downloads manager, session restore, find-in-page, context menus |
+| **4. Privacy & Security** | Next | Full EasyList/uBO blocker, permission prompts, per-site controls, DoH, error pages |
+| **5. Polish & Packaging** | Planned | Windows smoke test, favicons, native file dialogs, accessibility, installer/release packaging |
+| **6. Power Features** | Planned | DevTools, print/PDF export, profiles, multi-window, encrypted password vault, themes |
+| **7. Daily-Driver Maturity** | Planned | Servo upgrades, native `WebView::stop()`, site isolation/sandboxing, extensions, auto-updates |
 
-- **Background Downloads Manager (`crates/app/src/downloads.rs`)**: Streaming HTTP(S) downloads via `ureq 3.6.1` (`rustls` verified TLS, zero `tokio` overhead), safe filename sanitization, collision-free naming, per-download cancellation, progress bar, and SQLite persistence in the existing `downloads` table + **Downloads** drawer tab (`Ctrl+J`).
-- **Session Restore**: Saves and restores open tabs and active tab index (stored in SQLite `settings` under `key = 'session'`), configurable in Settings (`restore_session`) and bypassed in `--private` mode.
-- **Find-in-page (`Ctrl+F`)**: Compact top find bar wired to `Engine::find_in_page()` with safe JSON-escaped `window.find()` fallback.
-- **Context Menus**: Right-click menus on tabs (Reload, Duplicate tab, Copy URL, Close tab, Close other tabs) and History/Bookmark entries (Open in new tab, Copy URL, Remove bookmark).
-- **Checks & Tests**: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings` (0 warnings), and **20/20** unit tests passing (`rustyer-blocker`: 5, `rustyer-config`: 7, `rustyer-storage`: 8).
+### Completed Stages
 
-## Not Done Yet (Stage 4+)
+#### Stage 1 — Core Engine & Skeleton (Done)
+- Embedded `servo = "=0.6.0"` LTS strictly inside `rustyer-engine` (5-crate Cargo workspace).
+- Verified HTTPS/TLS via `rustls` (certificate verification is never disabled) and rejected unsafe navigation schemes (`javascript:`, `file:`).
+- Implemented multi-tab `TabStore` with background tab throttling (`hide()` + `set_throttled(true)`) and `target="_blank"` / `window.open` handling via `request_create_new`.
+- Added input forwarding: mouse move, mouse buttons (including Back/Forward), wheel scrolling, keyboard modifiers, zoom, reload, back/forward, and best-effort `stop()` via `window.stop()`.
+- Added `StorageBackend` trait with persistent WAL-mode `SqliteStorage` (`history`, `bookmarks`, `settings`, `downloads` tables) and ephemeral `InMemoryStorage` for `--private` mode (zero disk writes).
+- Built initial `RequestBlocker` with starter privacy/tracker rules, hosts-file parsing, basic EasyList domain rules (`||domain^`, `@@||domain^`), and allowlists hooked into `WebViewDelegate::load_web_resource`.
+- Patched `servo-paint-api 0.6.0` in `vendor/servo-paint-api/` to fix the Windows WGL `GL_VERSION` startup panic.
 
-- **Full EasyList/uBO filter rules**: Upgrade `rustyer-blocker` from domain/subdomain rules to `adblock` crate parsing + filter-list updates.
-- **Interactive permission prompt UI**: Camera, microphone, location, and notifications are currently denied by default.
-- **Per-site privacy controls & error pages**: Allowlist management, URL tracking-param stripping, cookie/site-data clearing, DNS over HTTPS, and friendly offline/TLS error pages.
-- **Favicons, native file dialogs (`rfd`), packaging & DevTools**: Remaining polish items for Stages 5–7.
-- **Visual/runtime smoke test on Windows 11**: Run `cargo build --bin rustyer --release` on Windows 11 to verify WGL offscreen FBO blitting and `egui_glow` rendering live.
+#### Stage 2 — Desktop UI Chrome (Done)
+- Integrated `egui = "=0.38.1"`, `egui-winit = "=0.38.1"`, `egui_glow = "=0.38.1"`, and `glow = "=0.17.0"`.
+- Switched `rustyer-engine` to Servo's `OffscreenRenderingContext` and blitted the GPU FBO directly into `egui::CentralPanel` via `egui_glow::CallbackFn` (zero CPU readback, zero chrome occlusion).
+- Built visible browser chrome (`crates/app/src/chrome.rs`):
+  - Tab strip with loading spinners, active tab highlight, close buttons (`×`), new-tab button (`+`), and Private mode badge.
+  - Navigation toolbar with Back/Forward/Reload/Stop buttons, TLS/scheme badge (`HTTPS`/`HTTP`/`ABOUT`), editable address bar with inline error banner, bookmark star, Privacy Shield popover (toggle, blocked/allowed counters, rule count, allowlist current site), zoom chip, and drawer toggle.
+  - Right-hand drawer for **History**, **Bookmarks**, and **Settings** (with `SearchEngine::presets()` + custom template support).
+- Extended `StorageWorker` with non-blocking read queries (`request_history`, `request_bookmarks`, `update_history_title`, `poll_responses()`).
+- Added `#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]` to hide the console window in Windows release builds.
+- Added shortcuts: `Ctrl+L`, `Ctrl+H`, `Ctrl+Shift+B`, `Ctrl+,`, and cleaned up unused dependencies and clippy warnings.
+
+#### Stage 3 — Daily Essentials (Done)
+- **Background Downloads Manager (`crates/app/src/downloads.rs`)**: Streaming HTTP(S) downloads via `ureq = "=3.6.1"` (`rustls` verified TLS, `gzip`, no `tokio` overhead) into the user's Downloads folder (`default_downloads_dir()`), filename sanitization, collision-free naming, per-download cancellation, progress reporting, SQLite persistence in the `downloads` table, and **Downloads** drawer tab (`Ctrl+J`).
+- **Session Restore**: Saves and restores open tab URLs and active tab index in SQLite (`settings` key `'session'`), configurable via **Restore previous session on launch** in Settings, and bypassed in `--private` mode or when a CLI URL is supplied.
+- **Find-in-Page (`Ctrl+F`)**: Compact top find bar (`Enter` next, `Shift+Enter` previous, `Esc` close) wired to `Engine::find_in_page()` with safe JSON-escaped `window.find(...)` fallback.
+- **Context Menus & Tab Helpers**: Right-click menus on tabs (Reload, Duplicate tab, Copy URL, Close tab, Close other tabs) and History/Bookmarks entries (Open in new tab, Copy URL, Remove bookmark).
+- **Verified**: `cargo fmt --all --check` (0 diffs), `cargo clippy --workspace --all-targets -- -D warnings` (0 warnings), and **20/20** unit tests passing (`rustyer-blocker`: 5, `rustyer-config`: 7, `rustyer-storage`: 8).
+
+---
+
+### Future Stages (Planned)
+
+#### Stage 4 — Privacy & Security (Next)
+- **Full EasyList / uBO filter engine**: Upgrade `rustyer-blocker` from domain/subdomain matching to the `adblock` crate with filter-list update support.
+- **Interactive permission prompts**: Replace default-deny handling for camera, microphone, location, and notifications with per-origin Allow / Block / Ask prompts.
+- **Per-site privacy controls**: Manage allowlisted sites, strip known URL tracking parameters, clear cookies/site data per origin or globally, and add DNS over HTTPS (DoH).
+- **Friendly error pages**: Custom internal pages for offline state, TLS verification failures, blocked navigations, and crashed tabs.
+
+#### Stage 5 — Polish & Packaging
+- **Windows 11 live smoke test**: Run `cargo build --bin rustyer --release` on Windows 11 to verify WGL offscreen FBO blitting, `egui_glow` chrome, downloads, session restore, and find-in-page live.
+- **Favicons & native dialogs**: Display site favicons in the tab strip/bookmarks and integrate native open/save file dialogs (`rfd`).
+- **HiDPI, IME & accessibility**: Polish fractional scaling, clipboard/selection edge cases, font rendering, and AccessKit screen-reader support.
+- **Release packaging & automated tests**: App icon, portable/installer Windows build, crash-safe recovery, and tests for chrome actions and download workflows.
+
+#### Stage 6 — Power Features
+- **DevTools integration**: Expose Servo's built-in `servo-devtools` server/panel for DOM, CSS, network, and JS inspection.
+- **Print & PDF export**: Print current page or save to PDF.
+- **User profiles & multi-window**: Separate storage/settings profiles and multiple browser windows.
+- **Encrypted password vault & autofill**: Store credentials securely using the OS keychain (e.g., Windows Credential Manager).
+- **Reader mode & custom themes**: Distraction-free reading view and customizable UI themes.
+
+#### Stage 7 — Daily-Driver Maturity
+- **Servo upgrade cycles**: Track newer Servo releases inside `rustyer-engine` to gain native `WebView::stop()`, better web compatibility (complex web apps, media, WebRTC), and performance fixes.
+- **Site isolation & sandboxing**: Adopt multi-process isolation and OS sandboxing as upstream Servo supports it.
+- **Performance & memory profiling**: Long-session stability tuning, background tab suspension, and resource monitoring.
+- **Extensions / userscripts & signed auto-updates**: Optional script/extension hooks and verified update delivery.
