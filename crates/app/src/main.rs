@@ -14,7 +14,8 @@ use anyhow::Result;
 use chrome::{ChromeAction, ChromeSnapshot, ChromeState, DrawerTab};
 use downloads::DownloadManager;
 use rustyer_config::{
-    Settings, default_data_dir, default_db_path, default_downloads_dir, parse_address_input,
+    Settings, default_data_dir, default_db_path, default_downloads_dir, friendly_error_page_url,
+    parse_address_input, strip_tracking_params,
 };
 use rustyer_engine::{Engine, EngineHost};
 use rustyer_storage::{
@@ -189,24 +190,45 @@ impl RunningState {
                 ChromeAction::Navigate(raw) => {
                     match parse_address_input(&raw, &self.settings.search_engine) {
                         Ok(url) => {
-                            self.chrome.set_address(url.as_str());
-                            self.engine.load(url);
+                            let (cleaned, removed) = strip_tracking_params(&url);
+                            if removed > 0 && !self.private_mode {
+                                info!(removed, "Stripped tracking query parameters");
+                            }
+                            self.chrome.set_address(cleaned.as_str());
+                            self.engine.load(cleaned);
                             self.persist_session();
                         }
                         Err(err) => {
-                            self.chrome.address_error = Some(err.to_string());
+                            let msg = err.to_string();
+                            self.chrome.address_error = Some(msg.clone());
+                            let err_page = friendly_error_page_url(
+                                "Navigation Blocked",
+                                "Navigation Blocked",
+                                &msg,
+                                raw.trim(),
+                            );
+                            self.engine.load(err_page);
                         }
                     }
                 }
                 ChromeAction::OpenInNewTab(raw) => {
                     match parse_address_input(&raw, &self.settings.search_engine) {
                         Ok(url) => {
-                            self.engine.new_tab(url);
+                            let (cleaned, _) = strip_tracking_params(&url);
+                            self.engine.new_tab(cleaned);
                             self.sync_active_tab_chrome();
                             self.persist_session();
                         }
                         Err(err) => {
-                            self.chrome.address_error = Some(err.to_string());
+                            let msg = err.to_string();
+                            self.chrome.address_error = Some(msg.clone());
+                            let err_page = friendly_error_page_url(
+                                "Navigation Blocked",
+                                "Navigation Blocked",
+                                &msg,
+                                raw.trim(),
+                            );
+                            self.engine.new_tab(err_page);
                         }
                     }
                 }
@@ -345,6 +367,13 @@ impl RunningState {
                         info!(domain = host, "Allowlisted site in blocker");
                     }
                 }
+                ChromeAction::ResolvePermission {
+                    id,
+                    allow,
+                    remember,
+                } => {
+                    self.engine.resolve_permission(id, allow, remember);
+                }
                 ChromeAction::SaveSettings(new_settings) => {
                     self.engine
                         .set_adblock_enabled(new_settings.adblock_enabled);
@@ -395,6 +424,7 @@ impl RunningState {
                 blocker_stats: self.engine.blocker_stats(),
                 blocker_rule_count: self.engine.blocker_rule_count(),
                 private_mode: self.private_mode,
+                pending_permission: self.engine.pending_permission(),
                 viewport_blit: viewport_blit.take(),
             };
             actions = chrome::render(ui, &mut self.chrome, snapshot);

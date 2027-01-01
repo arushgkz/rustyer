@@ -4,6 +4,7 @@
 //! keeping engine upgrades and API churn contained to a single boundary.
 
 use std::cell::{Cell, RefCell};
+use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -18,7 +19,7 @@ use servo::{
     WebViewDelegate, WheelDelta, WheelEvent, WheelMode, WindowRenderingContext,
 };
 use thiserror::Error;
-use tracing::{info, warn};
+use tracing::info;
 use url::Url;
 use winit::dpi::PhysicalSize;
 use winit::event::MouseScrollDelta;
@@ -44,6 +45,14 @@ pub struct TabInfo {
     pub can_go_forward: bool,
 }
 
+/// A pending per-origin permission prompt waiting for user input.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PermissionPrompt {
+    pub id: u64,
+    pub origin: String,
+    pub feature: String,
+}
+
 /// Callback type that blits the offscreen Servo viewport into the parent GL framebuffer.
 ///
 /// The rectangle argument is `[x, y, width, height]` in OpenGL bottom-left pixel coordinates.
@@ -64,6 +73,13 @@ pub trait EngineHost {
     fn on_url_changed(&self, url: &Url);
     fn on_title_changed(&self, title: Option<&str>);
     fn on_load_status_changed(&self, loading: bool);
+}
+
+#[derive(Default)]
+struct PermissionState {
+    next_id: u64,
+    pending: VecDeque<(PermissionPrompt, PermissionRequest)>,
+    remembered: HashMap<(String, String), bool>,
 }
 
 struct TabStore {
@@ -103,6 +119,7 @@ struct Delegate<H: EngineHost> {
     offscreen_context: Rc<OffscreenRenderingContext>,
     tabs: Rc<TabStore>,
     blocker: Rc<RefCell<RequestBlocker>>,
+    permissions: Rc<RefCell<PermissionState>>,
     private_mode: bool,
     scale_factor: f32,
 }
@@ -143,6 +160,7 @@ impl<H: EngineHost + 'static> WebViewDelegate for Delegate<H> {
             offscreen_context: self.offscreen_context.clone(),
             tabs: self.tabs.clone(),
             blocker: self.blocker.clone(),
+            permissions: self.permissions.clone(),
             private_mode: self.private_mode,
             scale_factor: self.scale_factor,
         });
@@ -160,9 +178,13 @@ impl<H: EngineHost + 'static> WebViewDelegate for Delegate<H> {
         self.host.request_redraw();
     }
 
-    fn load_web_resource(&self, _webview: WebView, load: WebResourceLoad) {
+    fn load_web_resource(&self, webview: WebView, load: WebResourceLoad) {
         let url = load.request().url.clone();
-        let decision = self.blocker.borrow_mut().check_url(&url);
+        let source_url = webview.url().unwrap_or_else(|| url.clone());
+        let decision = self
+            .blocker
+            .borrow_mut()
+            .check_request(&url, &source_url, "other");
         if decision == BlockDecision::Block {
             if !self.private_mode {
                 info!(%url, "Blocked request");
@@ -172,10 +194,30 @@ impl<H: EngineHost + 'static> WebViewDelegate for Delegate<H> {
         // Dropping `load` without intercepting sends `DoNotIntercept`.
     }
 
-    fn request_permission(&self, _webview: WebView, request: PermissionRequest) {
-        // Privacy & security default: deny until an interactive permission prompt UI lands.
-        warn!(feature = ?request.feature(), "Denying permission request by default");
-        request.deny();
+    fn request_permission(&self, webview: WebView, request: PermissionRequest) {
+        let origin = webview
+            .url()
+            .map(|u| u.origin().ascii_serialization())
+            .unwrap_or_else(|| "unknown".to_owned());
+        let feature = format!("{:?}", request.feature());
+        let mut perms = self.permissions.borrow_mut();
+        if let Some(&allowed) = perms.remembered.get(&(origin.clone(), feature.clone())) {
+            if allowed {
+                request.allow();
+            } else {
+                request.deny();
+            }
+            return;
+        }
+        perms.next_id += 1;
+        let prompt = PermissionPrompt {
+            id: perms.next_id,
+            origin,
+            feature,
+        };
+        perms.pending.push_back((prompt, request));
+        drop(perms);
+        self.host.request_redraw();
     }
 }
 
@@ -201,6 +243,7 @@ pub struct Engine {
     offscreen_context: Rc<OffscreenRenderingContext>,
     tabs: Rc<TabStore>,
     blocker: Rc<RefCell<RequestBlocker>>,
+    permissions: Rc<RefCell<PermissionState>>,
     delegate_factory: Rc<dyn Fn() -> Rc<dyn WebViewDelegate>>,
     scale_factor: f32,
 }
@@ -244,6 +287,7 @@ impl Engine {
         let blocker = Rc::new(RefCell::new(RequestBlocker::with_default_rules(
             adblock_enabled,
         )));
+        let permissions = Rc::new(RefCell::new(PermissionState::default()));
         let scale_factor = window.scale_factor() as f32;
 
         let make_delegate: Rc<dyn Fn() -> Rc<dyn WebViewDelegate>> = {
@@ -251,12 +295,14 @@ impl Engine {
             let offscreen_context = offscreen_context.clone();
             let tabs = tabs.clone();
             let blocker = blocker.clone();
+            let permissions = permissions.clone();
             Rc::new(move || {
                 Rc::new(Delegate {
                     host: host.clone(),
                     offscreen_context: offscreen_context.clone(),
                     tabs: tabs.clone(),
                     blocker: blocker.clone(),
+                    permissions: permissions.clone(),
                     private_mode,
                     scale_factor,
                 })
@@ -276,9 +322,38 @@ impl Engine {
             offscreen_context,
             tabs,
             blocker,
+            permissions,
             delegate_factory: make_delegate,
             scale_factor,
         })
+    }
+
+    /// Returns the next pending permission prompt for the UI chrome, if any.
+    pub fn pending_permission(&self) -> Option<PermissionPrompt> {
+        self.permissions
+            .borrow()
+            .pending
+            .front()
+            .map(|(prompt, _)| prompt.clone())
+    }
+
+    /// Resolves a pending permission prompt by ID, optionally remembering the choice per origin.
+    pub fn resolve_permission(&self, id: u64, allow: bool, remember: bool) {
+        let mut perms = self.permissions.borrow_mut();
+        if let Some(pos) = perms.pending.iter().position(|(p, _)| p.id == id)
+            && let Some((prompt, request)) = perms.pending.remove(pos)
+        {
+            if remember {
+                perms
+                    .remembered
+                    .insert((prompt.origin, prompt.feature), allow);
+            }
+            if allow {
+                request.allow();
+            } else {
+                request.deny();
+            }
+        }
     }
 
     /// Returns the shared `glow::Context` used by Servo and `egui_glow`.

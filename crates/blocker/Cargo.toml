@@ -6,5 +6,6 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+adblock.workspace = true
 thiserror.workspace = true
 url.workspace = true

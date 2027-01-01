@@ -14,7 +14,7 @@ use egui::{
 };
 use rustyer_blocker::BlockerStats;
 use rustyer_config::{SearchEngine, Settings};
-use rustyer_engine::{TabInfo, ViewportBlitCallback};
+use rustyer_engine::{PermissionPrompt, TabInfo, ViewportBlitCallback};
 use rustyer_storage::{Bookmark, DownloadRecord, DownloadStatus, HistoryEntry};
 
 use crate::downloads::format_bytes;
@@ -42,7 +42,10 @@ pub enum ChromeAction {
     DuplicateTab(usize),
     CloseTab(usize),
     CloseOtherTabs(usize),
-    FindInPage { query: String, forward: bool },
+    FindInPage {
+        query: String,
+        forward: bool,
+    },
     ToggleBookmark,
     RemoveBookmark(String),
     RequestBookmarks,
@@ -54,6 +57,11 @@ pub enum ChromeAction {
     ClearCompletedDownloads,
     ToggleAdblock(bool),
     AllowCurrentSite,
+    ResolvePermission {
+        id: u64,
+        allow: bool,
+        remember: bool,
+    },
     SaveSettings(Settings),
     ResetZoom,
 }
@@ -149,6 +157,7 @@ pub struct ChromeSnapshot<'a> {
     pub blocker_stats: BlockerStats,
     pub blocker_rule_count: usize,
     pub private_mode: bool,
+    pub pending_permission: Option<PermissionPrompt>,
     pub viewport_blit: Option<ViewportBlitCallback>,
 }
 
@@ -476,6 +485,59 @@ pub fn render(
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if ui.small_button("Dismiss").clicked() {
                             state.address_error = None;
+                        }
+                    });
+                });
+            });
+    }
+
+    // --- Interactive per-origin permission prompt bar ---
+    if let Some(prompt) = snapshot.pending_permission.clone() {
+        egui::Panel::top("rustyer_permission_bar")
+            .frame(
+                Frame::new()
+                    .fill(Color32::from_rgb(38, 44, 58))
+                    .inner_margin(Margin::symmetric(10, 6))
+                    .stroke(Stroke::new(1.0, Color32::from_rgb(76, 130, 224))),
+            )
+            .show(root_ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new(format!(
+                            "{} wants permission: {}",
+                            prompt.origin, prompt.feature
+                        ))
+                        .size(12.0)
+                        .color(Color32::WHITE),
+                    );
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if ui.small_button("Always Block").clicked() {
+                            actions.push(ChromeAction::ResolvePermission {
+                                id: prompt.id,
+                                allow: false,
+                                remember: true,
+                            });
+                        }
+                        if ui.small_button("Block").clicked() {
+                            actions.push(ChromeAction::ResolvePermission {
+                                id: prompt.id,
+                                allow: false,
+                                remember: false,
+                            });
+                        }
+                        if ui.small_button("Always Allow").clicked() {
+                            actions.push(ChromeAction::ResolvePermission {
+                                id: prompt.id,
+                                allow: true,
+                                remember: true,
+                            });
+                        }
+                        if ui.small_button("Allow").clicked() {
+                            actions.push(ChromeAction::ResolvePermission {
+                                id: prompt.id,
+                                allow: true,
+                                remember: false,
+                            });
                         }
                     });
                 });

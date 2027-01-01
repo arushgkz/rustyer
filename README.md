@@ -142,7 +142,7 @@ cargo test -p rustyer-config -p rustyer-storage -p rustyer-blocker
 flowchart LR
     S1["Stage 1: Core Engine (Done)"] --> S2["Stage 2: UI Chrome (Done)"]
     S2 --> S3["Stage 3: Daily Essentials (Done)"]
-    S3 --> S4["Stage 4: Privacy & Security"]
+    S3 --> S4["Stage 4: Privacy Core (Done)"]
     S4 --> S5["Stage 5: Polish & Packaging"]
     S5 --> S6["Stage 6: Power Features"]
     S6 --> S7["Stage 7: Daily-Driver Maturity"]
@@ -153,10 +153,10 @@ flowchart LR
 | **1. Core Engine** | Done | Servo embedding, HTTPS/TLS, multi-tab engine, SQLite, basic blocker, Private mode |
 | **2. UI Chrome** | Done | `egui` + `egui_glow` shell, offscreen GPU viewport, async storage queries, release console hiding |
 | **3. Daily Essentials** | Done | Background downloads manager, session restore, find-in-page, context menus |
-| **4. Privacy & Security** | Next | Full EasyList/uBO blocker, permission prompts, per-site controls, DoH, error pages |
-| **5. Polish & Packaging** | Planned | Windows smoke test, favicons, native file dialogs, accessibility, installer/release packaging |
-| **6. Power Features** | Planned | DevTools, print/PDF export, profiles, multi-window, encrypted password vault, themes |
-| **7. Daily-Driver Maturity** | Planned | Servo upgrades, native `WebView::stop()`, site isolation/sandboxing, extensions, auto-updates |
+| **4. Privacy Core** | Done | `adblock` EasyList/uBO engine, URL tracking-param stripping, permission prompts, friendly error pages |
+| **5. Polish & Packaging** | Next | Windows smoke test, Burn Session, Private tabs, Command Palette, Vertical Tabs, favicons, installer |
+| **6. Power Features** | Planned | Containers, Split View/Workspaces, link hints, Reader Mode/Notes, DevTools, Print/PDF, Vault |
+| **7. Daily-Driver Maturity** | Planned | Anti-fingerprinting, Servo upgrades, site isolation/sandboxing, DoH, extensions, auto-updates |
 
 ### Completed Stages
 
@@ -187,19 +187,18 @@ flowchart LR
 - **Context Menus & Tab Helpers**: Right-click menus on tabs (Reload, Duplicate tab, Copy URL, Close tab, Close other tabs) and History/Bookmarks entries (Open in new tab, Copy URL, Remove bookmark).
 - **Verified**: `cargo fmt --all --check` (0 diffs), `cargo clippy --workspace --all-targets -- -D warnings` (0 warnings), and **20/20** unit tests passing (`rustyer-blocker`: 5, `rustyer-config`: 7, `rustyer-storage`: 8).
 
+#### Stage 4 — Privacy Core (Done)
+- **Full EasyList / uBO filter engine (`adblock = "=0.14.0"`)**: Upgraded `rustyer-blocker` to Brave's native Rust filter engine with `check_request(url, source_url, request_type)` context (`$third-party`, `$script`, allowlists, hosts-file entries). `rustyer-engine` forwards `webview.url()` as `source_url`.
+- **URL tracking-parameter stripping (`rustyer-config`)**: Added `strip_tracking_params(&Url)` stripping `utm_*`, `fbclid`, `gclid`, `msclkid`, `mc_cid`, `mc_eid`, `igshid`, etc. automatically on navigation while preserving real query params and fragments.
+- **Interactive per-origin permission prompts**: Replaced default-deny in `WebViewDelegate::request_permission` with a queued prompt system in `rustyer-engine` (`pending_permission()`, `resolve_permission()`) and a non-blocking `egui` banner in `chrome.rs` (**Allow**, **Always Allow**, **Block**, **Always Block**).
+- **Friendly local error pages**: Added `friendly_error_page_url()` generating HTML-escaped, self-contained `data:text/html` error pages for blocked/unsupported navigations.
+- **Verified**: `cargo fmt --all --check` (0 diffs), `cargo clippy --workspace --all-targets -- -D warnings` (0 warnings), and **24/24** unit tests passing (`rustyer-blocker`: 6, `rustyer-config`: 10, `rustyer-storage`: 8).
+
 ---
 
 ### Future Stages (Planned)
 
-> Stage 4 is intentionally kept **lean** (core privacy & security only). Bigger UX and standout features are placed in **Stage 5+** so each milestone stays focused and shippable.
-
-#### Stage 4 — Privacy Core (Lean & Focused — Next)
-- **Full EasyList / uBO filter engine**: Upgrade `rustyer-blocker` from domain/subdomain matching to the `adblock` crate with local allowlists.
-- **URL tracking-parameter stripping**: Automatically strip known tracking query params (`utm_*`, `fbclid`, `gclid`, etc.) on navigation.
-- **Interactive permission prompts**: Replace default-deny handling for camera, microphone, location, and notifications with per-origin Ask / Allow / Block prompts.
-- **Friendly error pages**: Plain-language local pages for offline state, TLS failures, and blocked navigations.
-
-#### Stage 5 — Polish, Packaging & Standout UX
+#### Stage 5 — Polish, Packaging & Standout UX (Next)
 - **Windows 11 live smoke test**: Run `cargo build --bin rustyer --release` on Windows 11 to verify WGL offscreen FBO blitting, `egui_glow` chrome, downloads, session restore, and find-in-page live.
 - **One-click "Burn Session" & single-window Private tabs**: Instant wipe of tabs/session/cookies (DuckDuckGo-style) and per-tab ephemeral `InMemoryStorage` (Floorp-style).
 - **Command Palette (`Ctrl+K` / `Ctrl+Shift+P`) & Vertical Tabs**: Fast searchable keyboard overlay (Vivaldi/Arc-style) and optional vertical tab sidebar with pinning (Arc/Zen/Edge-style).

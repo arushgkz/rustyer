@@ -196,6 +196,112 @@ fn looks_like_host(input: &str) -> bool {
     host.contains('.') && !host.starts_with('.') && !host.ends_with('.')
 }
 
+/// Known analytics/advertising tracking query parameter names stripped on navigation.
+const TRACKING_PARAMS: &[&str] = &[
+    "fbclid",
+    "gclid",
+    "gclsrc",
+    "dclid",
+    "msclkid",
+    "mc_cid",
+    "mc_eid",
+    "igshid",
+    "yclid",
+    "tt_from",
+    "_hsenc",
+    "_hsmi",
+    "ref_src",
+    "ref_url",
+    "vero_id",
+    "mkt_tok",
+    "oly_enc_id",
+    "oly_anon_id",
+];
+
+fn is_tracking_param(key: &str) -> bool {
+    let lower = key.to_ascii_lowercase();
+    lower.starts_with("utm_") || TRACKING_PARAMS.contains(&lower.as_str())
+}
+
+/// Strips known tracking query parameters (`utm_*`, `fbclid`, `gclid`, etc.) from `url`.
+///
+/// Returns the cleaned URL and the count of removed parameters. Non-HTTP(S) URLs and URLs
+/// without a query string are returned unchanged.
+pub fn strip_tracking_params(url: &Url) -> (Url, usize) {
+    if !matches!(url.scheme(), "http" | "https") || url.query().is_none() {
+        return (url.clone(), 0);
+    }
+    let mut kept = Vec::new();
+    let mut removed = 0usize;
+    for (k, v) in url.query_pairs() {
+        if is_tracking_param(&k) {
+            removed += 1;
+        } else {
+            kept.push((k.into_owned(), v.into_owned()));
+        }
+    }
+    if removed == 0 {
+        return (url.clone(), 0);
+    }
+    let mut cleaned = url.clone();
+    if kept.is_empty() {
+        cleaned.set_query(None);
+    } else {
+        let mut ser = url::form_urlencoded::Serializer::new(String::new());
+        for (k, v) in kept {
+            ser.append_pair(&k, &v);
+        }
+        cleaned.set_query(Some(&ser.finish()));
+    }
+    (cleaned, removed)
+}
+
+/// Builds a self-contained `data:text/html` error page for blocked, offline, or TLS errors.
+pub fn friendly_error_page_url(title: &str, heading: &str, message: &str, target: &str) -> Url {
+    let html = format!(
+        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">\
+         <title>{title}</title>\
+         <style>\
+         body{{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;\
+         background:#16181d;color:#e6eaf2;font-family:system-ui,-apple-system,sans-serif;}}\
+         .card{{max-width:540px;padding:32px;background:#20232a;border:1px solid #323744;\
+         border-radius:12px;box-shadow:0 12px 32px rgba(0,0,0,.35);}}\
+         h1{{margin:0 0 12px;font-size:22px;color:#ff9e9e;}}\
+         p{{margin:0 0 14px;line-height:1.5;color:#c2c9d6;}}\
+         code{{display:block;padding:10px 12px;background:#14161b;border-radius:6px;\
+         color:#9ec5ff;word-break:break-all;font-size:13px;}}\
+         .note{{margin-top:16px;font-size:12px;color:#8e98aa;}}\
+         </style></head><body><div class=\"card\">\
+         <h1>{heading}</h1><p>{message}</p><code>{target}</code>\
+         <p class=\"note\">Rustyer never bypasses TLS verification or executes blocked schemes.</p>\
+         </div></body></html>",
+        title = html_escape(title),
+        heading = html_escape(heading),
+        message = html_escape(message),
+        target = html_escape(target),
+    );
+    let encoded: String = url::form_urlencoded::byte_serialize(html.as_bytes()).collect();
+    // Use percent-encoding rather than form-urlencoded `+` for spaces in data URLs.
+    let data_payload = encoded.replace('+', "%20");
+    Url::parse(&format!("data:text/html;charset=utf-8,{data_payload}"))
+        .expect("static data:text/html URL must be valid")
+}
+
+fn html_escape(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for ch in input.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -253,5 +359,40 @@ mod tests {
             let url = engine.search_url("rust servo").unwrap();
             assert_eq!(url.scheme(), "https");
         }
+    }
+
+    #[test]
+    fn strips_tracking_params_and_preserves_real_query() {
+        let url = Url::parse(
+            "https://example.com/article?id=42&utm_source=news&fbclid=abc123&page=2#top",
+        )
+        .unwrap();
+        let (cleaned, removed) = strip_tracking_params(&url);
+        assert_eq!(removed, 2);
+        assert_eq!(
+            cleaned.as_str(),
+            "https://example.com/article?id=42&page=2#top"
+        );
+    }
+
+    #[test]
+    fn strips_all_query_when_only_tracking_params() {
+        let url = Url::parse("https://example.com/?gclid=xyz&UTM_MEDIUM=email").unwrap();
+        let (cleaned, removed) = strip_tracking_params(&url);
+        assert_eq!(removed, 2);
+        assert_eq!(cleaned.as_str(), "https://example.com/");
+    }
+
+    #[test]
+    fn friendly_error_page_escapes_html() {
+        let url = friendly_error_page_url(
+            "Blocked",
+            "Navigation blocked",
+            "Unsupported scheme",
+            "javascript:<script>alert(1)</script>",
+        );
+        assert_eq!(url.scheme(), "data");
+        assert!(url.as_str().contains("%26lt%3Bscript%26gt%3B"));
+        assert!(!url.as_str().contains("<script>"));
     }
 }
