@@ -5,15 +5,17 @@
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::sync::Arc;
 
 use euclid::Scale;
+use euclid::default::{Point2D, Rect, Size2D};
 use rustyer_blocker::{BlockDecision, BlockerStats, RequestBlocker};
 use servo::{
     Code, CreateNewWebViewRequest, EventLoopWaker, InputEvent, Key, KeyState, KeyboardEvent,
     LoadStatus, Location, Modifiers, MouseButton, MouseButtonAction, MouseButtonEvent,
-    MouseMoveEvent, NamedKey, PermissionRequest, RenderingContext, Servo, ServoBuilder,
-    WebResourceLoad, WebResourceResponse, WebView, WebViewBuilder, WebViewDelegate, WheelDelta,
-    WheelEvent, WheelMode, WindowRenderingContext,
+    MouseMoveEvent, NamedKey, OffscreenRenderingContext, PermissionRequest, RenderingContext,
+    Servo, ServoBuilder, WebResourceLoad, WebResourceResponse, WebView, WebViewBuilder,
+    WebViewDelegate, WheelDelta, WheelEvent, WheelMode, WindowRenderingContext,
 };
 use thiserror::Error;
 use tracing::{info, warn};
@@ -31,6 +33,21 @@ pub enum EngineError {
     #[error("failed to create rendering context: {0}")]
     RenderingContext(String),
 }
+
+/// Snapshot of a tab's display metadata for the browser UI chrome.
+#[derive(Debug, Clone)]
+pub struct TabInfo {
+    pub title: String,
+    pub url: String,
+    pub loading: bool,
+    pub can_go_back: bool,
+    pub can_go_forward: bool,
+}
+
+/// Callback type that blits the offscreen Servo viewport into the parent GL framebuffer.
+///
+/// The rectangle argument is `[x, y, width, height]` in OpenGL bottom-left pixel coordinates.
+pub type ViewportBlitCallback = Box<dyn Fn(&glow::Context, [i32; 4]) + Send + Sync>;
 
 /// Installs the default `rustls` crypto provider.
 ///
@@ -83,7 +100,7 @@ impl TabStore {
 
 struct Delegate<H: EngineHost> {
     host: Rc<H>,
-    rendering_context: Rc<WindowRenderingContext>,
+    offscreen_context: Rc<OffscreenRenderingContext>,
     tabs: Rc<TabStore>,
     blocker: Rc<RefCell<RequestBlocker>>,
     private_mode: bool,
@@ -102,12 +119,14 @@ impl<H: EngineHost + 'static> WebViewDelegate for Delegate<H> {
         if self.tabs.active().is_some_and(|w| w.id() == webview.id()) {
             self.host.on_url_changed(&url);
         }
+        self.host.request_redraw();
     }
 
     fn notify_page_title_changed(&self, webview: WebView, title: Option<String>) {
         if self.tabs.active().is_some_and(|w| w.id() == webview.id()) {
             self.host.on_title_changed(title.as_deref());
         }
+        self.host.request_redraw();
     }
 
     fn notify_load_status_changed(&self, webview: WebView, status: LoadStatus) {
@@ -115,19 +134,20 @@ impl<H: EngineHost + 'static> WebViewDelegate for Delegate<H> {
             let loading = !matches!(status, LoadStatus::Complete);
             self.host.on_load_status_changed(loading);
         }
+        self.host.request_redraw();
     }
 
     fn request_create_new(&self, _parent_webview: WebView, request: CreateNewWebViewRequest) {
         let delegate = Rc::new(Delegate {
             host: self.host.clone(),
-            rendering_context: self.rendering_context.clone(),
+            offscreen_context: self.offscreen_context.clone(),
             tabs: self.tabs.clone(),
             blocker: self.blocker.clone(),
             private_mode: self.private_mode,
             scale_factor: self.scale_factor,
         });
         let webview = request
-            .builder(self.rendering_context.clone())
+            .builder(self.offscreen_context.clone())
             .hidpi_scale_factor(Scale::new(self.scale_factor))
             .delegate(delegate)
             .build();
@@ -153,8 +173,7 @@ impl<H: EngineHost + 'static> WebViewDelegate for Delegate<H> {
     }
 
     fn request_permission(&self, _webview: WebView, request: PermissionRequest) {
-        // Privacy & security default: deny until the interactive permission prompt
-        // UI lands in Milestone 5.
+        // Privacy & security default: deny until an interactive permission prompt UI lands.
         warn!(feature = ?request.feature(), "Denying permission request by default");
         request.deny();
     }
@@ -175,10 +194,11 @@ where
     }
 }
 
-/// Owns the Servo instance, window rendering surface, and open tabs ([`WebView`]s).
+/// Owns the Servo instance, window rendering surface, offscreen WebView surface, and open tabs.
 pub struct Engine {
     servo: Servo,
-    rendering_context: Rc<WindowRenderingContext>,
+    window_context: Rc<WindowRenderingContext>,
+    offscreen_context: Rc<OffscreenRenderingContext>,
     tabs: Rc<TabStore>,
     blocker: Rc<RefCell<RequestBlocker>>,
     delegate_factory: Rc<dyn Fn() -> Rc<dyn WebViewDelegate>>,
@@ -202,11 +222,13 @@ impl Engine {
         H: EngineHost + 'static,
         F: Fn() + Send + Sync + Clone + 'static,
     {
-        let rendering_context = Rc::new(
-            WindowRenderingContext::new(display_handle, window_handle, window.inner_size())
+        let initial_size = sanitize_size(window.inner_size());
+        let window_context = Rc::new(
+            WindowRenderingContext::new(display_handle, window_handle, initial_size)
                 .map_err(|err| EngineError::RenderingContext(format!("{err:?}")))?,
         );
-        let _ = rendering_context.make_current();
+        let _ = window_context.make_current();
+        let offscreen_context = Rc::new(window_context.offscreen_context(initial_size));
 
         let servo = ServoBuilder::default()
             .event_loop_waker(Box::new(FnWaker(wake_fn)))
@@ -226,13 +248,13 @@ impl Engine {
 
         let make_delegate: Rc<dyn Fn() -> Rc<dyn WebViewDelegate>> = {
             let host = host.clone();
-            let rendering_context = rendering_context.clone();
+            let offscreen_context = offscreen_context.clone();
             let tabs = tabs.clone();
             let blocker = blocker.clone();
             Rc::new(move || {
                 Rc::new(Delegate {
                     host: host.clone(),
-                    rendering_context: rendering_context.clone(),
+                    offscreen_context: offscreen_context.clone(),
                     tabs: tabs.clone(),
                     blocker: blocker.clone(),
                     private_mode,
@@ -241,7 +263,7 @@ impl Engine {
             })
         };
 
-        let webview = WebViewBuilder::new(&servo, rendering_context.clone())
+        let webview = WebViewBuilder::new(&servo, offscreen_context.clone())
             .url(initial_url)
             .hidpi_scale_factor(Scale::new(scale_factor))
             .delegate(make_delegate())
@@ -250,12 +272,33 @@ impl Engine {
 
         Ok(Self {
             servo,
-            rendering_context,
+            window_context,
+            offscreen_context,
             tabs,
             blocker,
             delegate_factory: make_delegate,
             scale_factor,
         })
+    }
+
+    /// Returns the shared `glow::Context` used by Servo and `egui_glow`.
+    pub fn glow_context(&self) -> Arc<glow::Context> {
+        self.window_context.glow_gl_api()
+    }
+
+    /// Makes the window OpenGL context current on the calling thread.
+    pub fn make_current(&self) {
+        let _ = self.window_context.make_current();
+    }
+
+    /// Binds the main window framebuffer before `egui_glow` draws chrome.
+    pub fn prepare_window_for_rendering(&self) {
+        self.window_context.prepare_for_rendering();
+    }
+
+    /// Swaps the window buffers after Servo and `egui_glow` have rendered.
+    pub fn present(&self) {
+        self.window_context.present();
     }
 
     /// Enables or disables request blocking for all tabs.
@@ -268,6 +311,16 @@ impl Engine {
         self.blocker.borrow().is_enabled()
     }
 
+    /// Adds a domain to the blocker's allowlist.
+    pub fn allow_domain(&self, domain: &str) {
+        self.blocker.borrow_mut().allow_domain(domain);
+    }
+
+    /// Returns the total number of loaded blocker rules.
+    pub fn blocker_rule_count(&self) -> usize {
+        self.blocker.borrow().rule_count()
+    }
+
     /// Returns local-only request blocker counters.
     pub fn blocker_stats(&self) -> BlockerStats {
         self.blocker.borrow().stats()
@@ -278,24 +331,70 @@ impl Engine {
         self.servo.spin_event_loop();
     }
 
-    /// Paints the active WebView and presents the rendered frame.
-    pub fn paint_and_present(&self) {
+    /// Paints the active WebView into the offscreen framebuffer.
+    pub fn paint_active(&self) {
         if let Some(webview) = self.tabs.active() {
             webview.paint();
-            self.rendering_context.present();
         }
     }
 
-    /// Resizes all open WebViews to match the new window inner size.
-    pub fn resize(&self, size: PhysicalSize<u32>) {
-        for webview in self.tabs.webviews.borrow().iter() {
+    /// Paints the active WebView and presents the window frame directly (no UI chrome).
+    pub fn paint_and_present(&self) {
+        self.paint_active();
+        self.present();
+    }
+
+    /// Returns a GPU blit callback that copies the offscreen Servo viewport into the window.
+    pub fn render_viewport_callback(&self) -> Option<ViewportBlitCallback> {
+        let cb = self.offscreen_context.render_to_parent_callback()?;
+        Some(Box::new(move |gl, [x, y, width, height]| {
+            cb(
+                gl,
+                Rect::new(Point2D::new(x, y), Size2D::new(width, height)),
+            );
+        }))
+    }
+
+    /// Resizes the OS window's backing OpenGL surface.
+    pub fn resize_window(&self, size: PhysicalSize<u32>) {
+        if size.width > 0 && size.height > 0 {
+            self.window_context.resize(size);
+        }
+    }
+
+    /// Resizes the offscreen web content viewport shared by all tabs.
+    pub fn resize_viewport(&self, size: PhysicalSize<u32>) {
+        let size = sanitize_size(size);
+        if self.offscreen_context.size() == size {
+            return;
+        }
+        if let Some(webview) = self.tabs.active() {
             webview.resize(size);
+        }
+    }
+
+    /// Resizes both window surface and viewport (legacy single-surface helper).
+    pub fn resize(&self, size: PhysicalSize<u32>) {
+        self.resize_window(size);
+        self.resize_viewport(size);
+    }
+
+    /// Returns the current pixel dimensions of the web content viewport.
+    pub fn viewport_size(&self) -> PhysicalSize<u32> {
+        self.offscreen_context.size()
+    }
+
+    /// Updates the HiDPI scale factor for all open WebViews.
+    pub fn set_scale_factor(&mut self, scale_factor: f32) {
+        self.scale_factor = scale_factor;
+        for webview in self.tabs.webviews.borrow().iter() {
+            webview.set_hidpi_scale_factor(Scale::new(scale_factor));
         }
     }
 
     /// Opens a new tab navigated to `url` and switches focus to it.
     pub fn new_tab(&self, url: Url) {
-        let webview = WebViewBuilder::new(&self.servo, self.rendering_context.clone())
+        let webview = WebViewBuilder::new(&self.servo, self.offscreen_context.clone())
             .url(url)
             .hidpi_scale_factor(Scale::new(self.scale_factor))
             .delegate((self.delegate_factory)())
@@ -308,19 +407,34 @@ impl Engine {
         self.tabs.activate(new_idx);
     }
 
-    /// Closes the active tab. Returns `false` if it was the last remaining tab.
-    pub fn close_active_tab(&self) -> bool {
+    /// Switches to the tab at `index`.
+    pub fn switch_to_tab(&self, index: usize) {
+        self.tabs.activate(index);
+    }
+
+    /// Closes the tab at `index`. Returns `false` if it was the last remaining tab.
+    pub fn close_tab(&self, index: usize) -> bool {
         let mut views = self.tabs.webviews.borrow_mut();
-        if views.len() <= 1 {
+        if views.len() <= 1 || index >= views.len() {
             return false;
         }
-        let idx = self.tabs.active_index.get().min(views.len() - 1);
-        views.remove(idx);
-        let next_idx = idx.min(views.len() - 1);
+        let active = self.tabs.active_index.get().min(views.len() - 1);
+        views.remove(index);
+        let next_idx = if index < active {
+            active - 1
+        } else {
+            active.min(views.len() - 1)
+        };
         drop(views);
         self.tabs.active_index.set(usize::MAX);
         self.tabs.activate(next_idx);
         true
+    }
+
+    /// Closes the active tab. Returns `false` if it was the last remaining tab.
+    pub fn close_active_tab(&self) -> bool {
+        let idx = self.tabs.active_index.get();
+        self.close_tab(idx)
     }
 
     /// Switches to the next open tab (wrapping around).
@@ -341,6 +455,35 @@ impl Engine {
         }
     }
 
+    /// Returns metadata snapshots for all open tabs.
+    pub fn tabs(&self) -> Vec<TabInfo> {
+        self.tabs
+            .webviews
+            .borrow()
+            .iter()
+            .map(|webview| {
+                let url = webview.url().map(|u| u.to_string()).unwrap_or_default();
+                let title = webview
+                    .page_title()
+                    .filter(|t| !t.trim().is_empty())
+                    .unwrap_or_else(|| {
+                        if url.is_empty() {
+                            "New Tab".to_owned()
+                        } else {
+                            url.clone()
+                        }
+                    });
+                TabInfo {
+                    title,
+                    url,
+                    loading: !matches!(webview.load_status(), LoadStatus::Complete),
+                    can_go_back: webview.can_go_back(),
+                    can_go_forward: webview.can_go_forward(),
+                }
+            })
+            .collect()
+    }
+
     /// Returns the number of open tabs.
     pub fn tab_count(&self) -> usize {
         self.tabs.webviews.borrow().len()
@@ -359,6 +502,28 @@ impl Engine {
     /// Returns the active tab's current URL, if available.
     pub fn active_url(&self) -> Option<Url> {
         self.tabs.active().and_then(|w| w.url())
+    }
+
+    /// Returns whether the active tab can navigate back.
+    pub fn can_go_back(&self) -> bool {
+        self.tabs.active().is_some_and(|w| w.can_go_back())
+    }
+
+    /// Returns whether the active tab can navigate forward.
+    pub fn can_go_forward(&self) -> bool {
+        self.tabs.active().is_some_and(|w| w.can_go_forward())
+    }
+
+    /// Returns whether the active tab is currently loading.
+    pub fn is_loading(&self) -> bool {
+        self.tabs
+            .active()
+            .is_some_and(|w| !matches!(w.load_status(), LoadStatus::Complete))
+    }
+
+    /// Returns the active tab's current zoom factor.
+    pub fn page_zoom(&self) -> f32 {
+        self.tabs.active().map_or(1.0, |w| w.page_zoom())
     }
 
     /// Forwards a mouse wheel scroll event to the active WebView.
@@ -519,6 +684,10 @@ impl Engine {
             webview.set_page_zoom(1.0);
         }
     }
+}
+
+fn sanitize_size(size: PhysicalSize<u32>) -> PhysicalSize<u32> {
+    PhysicalSize::new(size.width.max(1), size.height.max(1))
 }
 
 fn map_key(key: &winit::keyboard::Key) -> Key {

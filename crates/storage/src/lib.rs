@@ -7,7 +7,7 @@
 //! - [`StorageWorker`] non-blocking background thread wrapper so the UI thread never stalls on disk I/O
 
 use std::path::Path;
-use std::sync::mpsc::{self, Sender};
+use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread::{self, JoinHandle};
 
 use rusqlite::{Connection, OptionalExtension, params};
@@ -45,6 +45,7 @@ pub struct Bookmark {
 /// Abstraction over persistent (SQLite) and ephemeral (Private mode) storage.
 pub trait StorageBackend: Send {
     fn record_history(&mut self, entry: HistoryEntry) -> Result<(), StorageError>;
+    fn update_history_title(&mut self, url: &str, title: &str) -> Result<(), StorageError>;
     fn list_history(&self, limit: usize) -> Result<Vec<HistoryEntry>, StorageError>;
     fn clear_history(&mut self) -> Result<(), StorageError>;
 
@@ -120,6 +121,17 @@ impl StorageBackend for SqliteStorage {
         self.conn.execute(
             "INSERT INTO history (url, title, visited_at_unix_ms) VALUES (?1, ?2, ?3)",
             params![entry.url, entry.title, entry.visited_at_unix_ms],
+        )?;
+        Ok(())
+    }
+
+    fn update_history_title(&mut self, url: &str, title: &str) -> Result<(), StorageError> {
+        self.conn.execute(
+            "UPDATE history SET title = ?1
+             WHERE id = (
+                 SELECT id FROM history WHERE url = ?2 ORDER BY id DESC LIMIT 1
+             )",
+            params![title, url],
         )?;
         Ok(())
     }
@@ -235,6 +247,13 @@ impl StorageBackend for InMemoryStorage {
         Ok(())
     }
 
+    fn update_history_title(&mut self, url: &str, title: &str) -> Result<(), StorageError> {
+        if let Some(entry) = self.history.iter_mut().rev().find(|e| e.url == url) {
+            entry.title = title.to_owned();
+        }
+        Ok(())
+    }
+
     fn list_history(&self, limit: usize) -> Result<Vec<HistoryEntry>, StorageError> {
         Ok(self.history.iter().rev().take(limit).cloned().collect())
     }
@@ -269,11 +288,21 @@ impl StorageBackend for InMemoryStorage {
     }
 }
 
+/// Asynchronous response sent back by [`StorageWorker`] to the UI thread.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StorageResponse {
+    History(Vec<HistoryEntry>),
+    Bookmarks(Vec<Bookmark>),
+}
+
 enum StorageCommand {
     RecordHistory(HistoryEntry),
+    UpdateHistoryTitle { url: String, title: String },
+    ListHistory { limit: usize },
     ClearHistory,
     AddBookmark(Bookmark),
     RemoveBookmark(String),
+    ListBookmarks,
     SaveSettings(Settings),
     Shutdown,
 }
@@ -281,22 +310,37 @@ enum StorageCommand {
 /// Non-blocking handle to a background thread owning a [`StorageBackend`].
 pub struct StorageWorker {
     tx: Sender<StorageCommand>,
+    rx: Receiver<StorageResponse>,
     join: Option<JoinHandle<()>>,
 }
 
 impl StorageWorker {
     /// Spawns a dedicated storage thread owning `backend`.
     pub fn spawn<B: StorageBackend + 'static>(mut backend: B) -> Self {
-        let (tx, rx) = mpsc::channel::<StorageCommand>();
+        let (tx, cmd_rx) = mpsc::channel::<StorageCommand>();
+        let (resp_tx, rx) = mpsc::channel::<StorageResponse>();
         let join = thread::Builder::new()
             .name("rustyer-storage".to_owned())
             .spawn(move || {
-                while let Ok(cmd) = rx.recv() {
+                while let Ok(cmd) = cmd_rx.recv() {
                     let result = match cmd {
                         StorageCommand::RecordHistory(entry) => backend.record_history(entry),
+                        StorageCommand::UpdateHistoryTitle { url, title } => {
+                            backend.update_history_title(&url, &title)
+                        }
+                        StorageCommand::ListHistory { limit } => {
+                            backend.list_history(limit).map(|entries| {
+                                let _ = resp_tx.send(StorageResponse::History(entries));
+                            })
+                        }
                         StorageCommand::ClearHistory => backend.clear_history(),
                         StorageCommand::AddBookmark(bookmark) => backend.add_bookmark(bookmark),
                         StorageCommand::RemoveBookmark(url) => backend.remove_bookmark(&url),
+                        StorageCommand::ListBookmarks => {
+                            backend.list_bookmarks().map(|bookmarks| {
+                                let _ = resp_tx.send(StorageResponse::Bookmarks(bookmarks));
+                            })
+                        }
                         StorageCommand::SaveSettings(settings) => backend.save_settings(&settings),
                         StorageCommand::Shutdown => break,
                     };
@@ -308,12 +352,23 @@ impl StorageWorker {
             .expect("failed to spawn rustyer-storage thread");
         Self {
             tx,
+            rx,
             join: Some(join),
         }
     }
 
     pub fn record_history(&self, entry: HistoryEntry) {
         let _ = self.tx.send(StorageCommand::RecordHistory(entry));
+    }
+
+    pub fn update_history_title(&self, url: String, title: String) {
+        let _ = self
+            .tx
+            .send(StorageCommand::UpdateHistoryTitle { url, title });
+    }
+
+    pub fn request_history(&self, limit: usize) {
+        let _ = self.tx.send(StorageCommand::ListHistory { limit });
     }
 
     pub fn clear_history(&self) {
@@ -328,8 +383,21 @@ impl StorageWorker {
         let _ = self.tx.send(StorageCommand::RemoveBookmark(url));
     }
 
+    pub fn request_bookmarks(&self) {
+        let _ = self.tx.send(StorageCommand::ListBookmarks);
+    }
+
     pub fn save_settings(&self, settings: Settings) {
         let _ = self.tx.send(StorageCommand::SaveSettings(settings));
+    }
+
+    /// Drains all completed storage responses without blocking the UI thread.
+    pub fn poll_responses(&self) -> Vec<StorageResponse> {
+        let mut out = Vec::new();
+        while let Ok(resp) = self.rx.try_recv() {
+            out.push(resp);
+        }
+        out
     }
 }
 
@@ -441,19 +509,65 @@ mod tests {
     }
 
     #[test]
+    fn sqlite_history_title_update() {
+        let mut store = SqliteStorage::open_in_memory().unwrap();
+        store
+            .record_history(HistoryEntry {
+                url: "https://example.com".to_owned(),
+                title: String::new(),
+                visited_at_unix_ms: 100,
+            })
+            .unwrap();
+        store
+            .update_history_title("https://example.com", "Example Domain")
+            .unwrap();
+        let entries = store.list_history(10).unwrap();
+        assert_eq!(entries[0].title, "Example Domain");
+    }
+
+    #[test]
     fn worker_processes_commands_off_thread() {
         let store = InMemoryStorage::new();
         let worker = StorageWorker::spawn(store);
         worker.record_history(HistoryEntry {
             url: "https://example.com".to_owned(),
-            title: "Example".to_owned(),
+            title: String::new(),
             visited_at_unix_ms: 1,
         });
+        worker.update_history_title("https://example.com".to_owned(), "Example".to_owned());
         worker.add_bookmark(Bookmark {
             url: "https://servo.org".to_owned(),
             title: "Servo".to_owned(),
             created_at_unix_ms: 2,
         });
+        worker.request_history(10);
+        worker.request_bookmarks();
+
+        let mut got_history = false;
+        let mut got_bookmarks = false;
+        for _ in 0..50 {
+            for resp in worker.poll_responses() {
+                match resp {
+                    StorageResponse::History(items) => {
+                        assert_eq!(items.len(), 1);
+                        assert_eq!(items[0].title, "Example");
+                        got_history = true;
+                    }
+                    StorageResponse::Bookmarks(items) => {
+                        assert_eq!(items.len(), 1);
+                        assert_eq!(items[0].url, "https://servo.org");
+                        got_bookmarks = true;
+                    }
+                }
+            }
+            if got_history && got_bookmarks {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(got_history);
+        assert!(got_bookmarks);
+
         worker.remove_bookmark("https://servo.org".to_owned());
         worker.clear_history();
         drop(worker);

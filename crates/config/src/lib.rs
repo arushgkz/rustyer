@@ -67,6 +67,29 @@ impl SearchEngine {
         validate_scheme(&parsed)?;
         Ok(parsed)
     }
+
+    /// Built-in privacy-respecting search engine presets for the Settings UI.
+    pub fn presets() -> Vec<Self> {
+        vec![
+            Self::default(),
+            Self {
+                name: "Brave Search".to_owned(),
+                template: "https://search.brave.com/search?q={query}".to_owned(),
+            },
+            Self {
+                name: "Startpage".to_owned(),
+                template: "https://www.startpage.com/sp/search?query={query}".to_owned(),
+            },
+            Self {
+                name: "Ecosia".to_owned(),
+                template: "https://www.ecosia.org/search?q={query}".to_owned(),
+            },
+            Self {
+                name: "Wikipedia".to_owned(),
+                template: "https://en.wikipedia.org/wiki/Special:Search?search={query}".to_owned(),
+            },
+        ]
+    }
 }
 
 /// Browser settings persisted to SQLite (never written in Private mode).
@@ -201,5 +224,15 @@ mod tests {
         let engine = SearchEngine::default();
         let err = parse_address_input("   ", &engine).unwrap_err();
         assert!(matches!(err, ConfigError::EmptyInput));
+    }
+
+    #[test]
+    fn presets_produce_valid_search_urls() {
+        let presets = SearchEngine::presets();
+        assert!(presets.len() >= 4);
+        for engine in presets {
+            let url = engine.search_url("rust servo").unwrap();
+            assert_eq!(url.scheme(), "https");
+        }
     }
 }

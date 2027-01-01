@@ -7,9 +7,9 @@ license.workspace = true
 
 [dependencies]
 euclid.workspace = true
+glow.workspace = true
 rustls.workspace = true
 rustyer-blocker.workspace = true
-rustyer-config.workspace = true
 servo.workspace = true
 thiserror.workspace = true
 tracing.workspace = true

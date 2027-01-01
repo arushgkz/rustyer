@@ -110,12 +110,16 @@ cargo run --bin rustyer -- --private https://example.com
 | Shortcut | Action |
 |---|---|
 | `Alt+Left` / `Alt+Right` | Back / Forward (also mouse Back/Forward buttons) |
+| `Ctrl+L` | Focus & select address bar |
 | `Ctrl+R` / `F5` | Reload |
-| `Esc` | Stop (best-effort `window.stop()` — `servo 0.6.0` has no native `WebView::stop()`) |
+| `Esc` | Close Privacy Shield popover or stop (`window.stop()`) |
 | `Ctrl+T` | New tab |
 | `Ctrl+W` | Close active tab (exits on last tab) |
 | `Ctrl+Tab` / `Ctrl+Shift+Tab` | Next / previous tab |
-| `Ctrl+B` | Bookmark active tab (suppressed in Private mode) |
+| `Ctrl+B` | Toggle bookmark for active tab (ephemeral in Private mode) |
+| `Ctrl+H` | Toggle History drawer |
+| `Ctrl+Shift+B` | Toggle Bookmarks drawer |
+| `Ctrl+,` | Toggle Settings drawer |
 | `Ctrl+Shift+D` | Toggle ad/tracker blocker (persisted in normal mode) |
 | `Ctrl+=` / `Ctrl+-` / `Ctrl+0` | Zoom in / zoom out / reset zoom |
 | `Ctrl+Q` | Quit |
@@ -124,17 +128,27 @@ cargo run --bin rustyer -- --private https://example.com
 ```powershell
 cargo fmt --all --check
 cargo check --workspace
-cargo clippy -p rustyer-config -p rustyer-storage -p rustyer-blocker --all-targets -- -D warnings
+cargo clippy --workspace --all-targets -- -D warnings
 cargo test -p rustyer-config -p rustyer-storage -p rustyer-blocker
 ```
 
 ---
 
-## Not Done Yet (Next Steps)
+## Stage 2 Completed
 
-- **Browser UI chrome (`egui` + `egui_glow`)**: Visible tab strip, editable address bar, Back/Forward/Reload/Stop buttons, bookmark star, blocker shield + counter, and Settings/History/Bookmarks drawer (`egui 0.38.1` and `egui_glow 0.38.1` are ready to integrate).
-- **Hide console window in release builds**: Add `#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]` and build `--release`.
+- **Browser UI chrome (`egui 0.38.1` + `egui_glow 0.38.1`)**:
+  - Visible tab strip with loading spinners, active highlight, close buttons (`×`), new-tab button (`+`), and Private mode badge.
+  - Navigation toolbar with Back/Forward/Reload/Stop buttons, TLS/scheme badge (`HTTPS`/`HTTP`/`ABOUT`), editable address bar with inline error banner, bookmark star, Privacy Shield popover (blocker toggle, stats, rule count, allowlist current site), zoom chip, and drawer toggle.
+  - Right-hand drawer for **History** (filter, refresh, clear, click to navigate), **Bookmarks** (filter, add/remove, click to navigate), and **Settings** (homepage, search engine presets + custom template, blocker toggle, private mode default).
+- **Offscreen GPU viewport composition**: `rustyer-engine` renders tabs into Servo's `OffscreenRenderingContext` and blits the FBO directly into the `egui::CentralPanel` viewport via `egui_glow::CallbackFn` with zero CPU readback and zero chrome occlusion.
+- **Non-blocking storage reads**: `StorageWorker` now supports `request_history`, `request_bookmarks`, `update_history_title`, and `poll_responses()` so drawers stay responsive without blocking the UI thread.
+- **Release console hidden on Windows**: Added `#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]` to `crates/app/src/main.rs`.
+- **Clean workspace hygiene**: Removed unused dependencies (`tracing` from `rustyer-blocker`, `rustyer-config` from `rustyer-engine`), boxed `AppState::Initial`, and verified `cargo fmt`, `cargo clippy --workspace --all-targets -- -D warnings`, and 18/18 unit tests.
+
+## Not Done Yet (Stage 3)
+
 - **Full EasyList/uBO filter rules**: Upgrade `rustyer-blocker` from domain/subdomain rules to `adblock` crate parsing.
 - **Downloads manager**: `servo 0.6.0` has no native download delegate hook on `WebViewDelegate`; needs a background HTTP downloader hooked into navigation interception.
 - **Native `WebView::stop()`**: Unsupported in `servo 0.6.0` (currently invokes `window.stop()`).
 - **Interactive permission prompt UI**: Camera, microphone, location, and notifications are currently denied by default.
+- **Visual/runtime smoke test on Windows 11**: Run `cargo build --bin rustyer --release` on Windows 11 to verify WGL offscreen FBO blitting and `egui_glow` rendering live.
